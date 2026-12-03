@@ -9,7 +9,6 @@
 #include "message_center.h"
 #include "general_def.h"
 #include "dji_motor.h"
-#include "bmi088.h"
 #include "step_motor.h"
 // bsp
 #include "bsp_dwt.h"
@@ -49,8 +48,6 @@ static Shoot_Upload_Data_s shoot_fetch_data; // 从发射获取的反馈信息
 static Robot_Status_e robot_state; // 机器人整体工作状态
 static StepMotorInstance *step_motor1,*step_motor2;//zdt步进电机
 
-BMI088Instance *bmi088_test; // 云台IMU
-BMI088_Data_t bmi088_data;
 void RobotCMDInit()
 {
     StepMotor_Init_Config_s step_config1 = {
