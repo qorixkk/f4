@@ -3,7 +3,7 @@
 
 #include "stdint.h"
 #include "bsp_can.h"
-#include "controller.h"
+#include "alg_pid.h"
 #include "motor_def.h"
 #include "daemon.h"
 
@@ -43,9 +43,9 @@ typedef struct
     float *other_speed_feedback_ptr;
     float *speed_feedforward_ptr;   // 速度前馈数据指针,可以通过此指针设置速度前馈值,或LQR等时作为速度状态变量的输入
     float *current_feedforward_ptr; // 电流前馈指针
-    PIDInstance current_PID;
-    PIDInstance speed_PID;
-    PIDInstance angle_PID;
+    ALG_PID_t current_PID;
+    ALG_PID_t speed_PID;
+    ALG_PID_t angle_PID;
     float pid_ref;
 
     Motor_Working_Type_e stop_flag; // 启停标志

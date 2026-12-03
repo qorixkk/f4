@@ -1,4 +1,5 @@
 #include "HT04.h"
+#include "bsp_dwt.h"
 #include "memory.h"
 #include "general_def.h"
 #include "user_lib.h"
@@ -108,9 +109,9 @@ HTMotorInstance *HTMotorInit(Motor_Init_Config_s *config)
     memset(motor, 0, sizeof(HTMotorInstance));
 
     motor->motor_settings = config->controller_setting_init_config;
-    PIDInit(&motor->current_PID, &config->controller_param_init_config.current_PID);
-    PIDInit(&motor->speed_PID, &config->controller_param_init_config.speed_PID);
-    PIDInit(&motor->angle_PID, &config->controller_param_init_config.angle_PID);
+    ALG_PID_Init(&motor->current_PID, &config->controller_param_init_config.current_PID);
+    ALG_PID_Init(&motor->speed_PID, &config->controller_param_init_config.speed_PID);
+    ALG_PID_Init(&motor->angle_PID, &config->controller_param_init_config.angle_PID);
     motor->other_angle_feedback_ptr = config->controller_param_init_config.other_angle_feedback_ptr;
     motor->other_speed_feedback_ptr = config->controller_param_init_config.other_speed_feedback_ptr;
 
@@ -165,7 +166,7 @@ __attribute__((noreturn)) void HTMotorTask(void const *argument)
             else
                 pid_measure = measure->total_angle;
             // measure单位是rad,ref是角度,统一到angle下计算,方便建模
-            pid_ref = PIDCalculate(&motor->angle_PID, pid_measure * RAD_2_DEGREE, pid_ref);
+            pid_ref = ALG_PID_Calculate(&motor->angle_PID, pid_ref, pid_measure * RAD_2_DEGREE);
         }
 
         if ((setting->close_loop_type & SPEED_LOOP) && setting->outer_loop_type & (ANGLE_LOOP | SPEED_LOOP))
@@ -178,14 +179,14 @@ __attribute__((noreturn)) void HTMotorTask(void const *argument)
             else
                 pid_measure = measure->speed_rads;
             // measure单位是rad / s ,ref是angle per sec,统一到angle下计算
-            pid_ref = PIDCalculate(&motor->speed_PID, pid_measure * RAD_2_DEGREE, pid_ref);
+            pid_ref = ALG_PID_Calculate(&motor->speed_PID, pid_ref, pid_measure * RAD_2_DEGREE);
         }
 
         if (setting->feedforward_flag & CURRENT_FEEDFORWARD)
             pid_ref += *motor->current_feedforward_ptr;
         if (setting->close_loop_type & CURRENT_LOOP)
         {
-            pid_ref = PIDCalculate(&motor->current_PID, measure->real_current, pid_ref);
+            pid_ref = ALG_PID_Calculate(&motor->current_PID, pid_ref, measure->real_current);
         }
 
         set = pid_ref;

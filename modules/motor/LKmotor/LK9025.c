@@ -57,9 +57,9 @@ LKMotorInstance *LKMotorInit(Motor_Init_Config_s *config)
     memset(motor, 0, sizeof(LKMotorInstance));
 
     motor->motor_settings = config->controller_setting_init_config;
-    PIDInit(&motor->current_PID, &config->controller_param_init_config.current_PID);
-    PIDInit(&motor->speed_PID, &config->controller_param_init_config.speed_PID);
-    PIDInit(&motor->angle_PID, &config->controller_param_init_config.angle_PID);
+    ALG_PID_Init(&motor->current_PID, &config->controller_param_init_config.current_PID);
+    ALG_PID_Init(&motor->speed_PID, &config->controller_param_init_config.speed_PID);
+    ALG_PID_Init(&motor->angle_PID, &config->controller_param_init_config.angle_PID);
     motor->other_angle_feedback_ptr = config->controller_param_init_config.other_angle_feedback_ptr;
     motor->other_speed_feedback_ptr = config->controller_param_init_config.other_speed_feedback_ptr;
 
@@ -113,7 +113,7 @@ void LKMotorControl()
                 pid_measure = *motor->other_angle_feedback_ptr;
             else
                 pid_measure = measure->real_current;
-            pid_ref = PIDCalculate(&motor->angle_PID, pid_measure, pid_ref);
+            pid_ref = ALG_PID_Calculate(&motor->angle_PID, pid_ref, pid_measure);
             if (setting->feedforward_flag & SPEED_FEEDFORWARD)
                 pid_ref += *motor->speed_feedforward_ptr;
         }
@@ -124,14 +124,14 @@ void LKMotorControl()
                 pid_measure = *motor->other_speed_feedback_ptr;
             else
                 pid_measure = measure->speed_rads;
-            pid_ref = PIDCalculate(&motor->angle_PID, pid_measure, pid_ref);
+            pid_ref = ALG_PID_Calculate(&motor->speed_PID, pid_ref, pid_measure);
             if (setting->feedforward_flag & CURRENT_FEEDFORWARD)
                 pid_ref += *motor->current_feedforward_ptr;
         }
 
         if (setting->close_loop_type & CURRENT_LOOP)
         {
-            pid_ref = PIDCalculate(&motor->current_PID, measure->real_current, pid_ref);
+            pid_ref = ALG_PID_Calculate(&motor->current_PID, pid_ref, measure->real_current);
         }
 
         set = (int16_t)pid_ref;

@@ -27,20 +27,20 @@ void ShootInit()
         },
         .controller_param_init_config = {
             .speed_PID = {
-                .Kp = 0, // 20
-                .Ki = 0, // 1
-                .Kd = 0,
-                .Improve = PID_Integral_Limit,
-                .IntegralLimit = 10000,
-                .MaxOut = 15000,
+                .k_p = 0.0f, // 20
+                .k_i = 0.0f, // 1
+                .k_d = 0.0f,
+                .i_out_max = 10000.0f,
+                .out_max = 15000.0f,
+                .d_t = 0.001f,
             },
             .current_PID = {
-                .Kp = 0, // 0.7
-                .Ki = 0, // 0.1
-                .Kd = 0,
-                .Improve = PID_Integral_Limit,
-                .IntegralLimit = 10000,
-                .MaxOut = 15000,
+                .k_p = 0.0f, // 0.7
+                .k_i = 0.0f, // 0.1
+                .k_d = 0.0f,
+                .i_out_max = 10000.0f,
+                .out_max = 15000.0f,
+                .d_t = 0.001f,
             },
         },
         .controller_setting_init_config = {
@@ -68,26 +68,27 @@ void ShootInit()
         .controller_param_init_config = {
             .angle_PID = {
                 // 如果启用位置环来控制发弹,需要较大的I值保证输出力矩的线性度否则出现接近拨出的力矩大幅下降
-                .Kp = 0, // 10
-                .Ki = 0,
-                .Kd = 0,
-                .MaxOut = 200,
+                .k_p = 0.0f, // 10
+                .k_i = 0.0f,
+                .k_d = 0.0f,
+                .out_max = 200.0f,
+                .d_t = 0.001f,
             },
             .speed_PID = {
-                .Kp = 0, // 10
-                .Ki = 0, // 1
-                .Kd = 0,
-                .Improve = PID_Integral_Limit,
-                .IntegralLimit = 5000,
-                .MaxOut = 5000,
+                .k_p = 0.0f, // 10
+                .k_i = 0.0f, // 1
+                .k_d = 0.0f,
+                .i_out_max = 5000.0f,
+                .out_max = 5000.0f,
+                .d_t = 0.001f,
             },
             .current_PID = {
-                .Kp = 0, // 0.7
-                .Ki = 0, // 0.1
-                .Kd = 0,
-                .Improve = PID_Integral_Limit,
-                .IntegralLimit = 5000,
-                .MaxOut = 5000,
+                .k_p = 0.0f, // 0.7
+                .k_i = 0.0f, // 0.1
+                .k_d = 0.0f,
+                .i_out_max = 5000.0f,
+                .out_max = 5000.0f,
+                .d_t = 0.001f,
             },
         },
         .controller_setting_init_config = {

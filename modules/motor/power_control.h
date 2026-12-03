@@ -1,4 +1,4 @@
-﻿/**
+/**
  * @file dji_motor.h
  * @author neozng
  * @brief DJI智能电机头文件
@@ -15,7 +15,7 @@
 #define POWER_CONTROL_H
 
 #include "bsp_can.h"
-#include "controller.h"
+#include "alg_pid.h"
 #include "motor_def.h"
 #include "stdint.h"
 #include "daemon.h"

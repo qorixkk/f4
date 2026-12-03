@@ -63,16 +63,18 @@ endfunction()
 include_sub_directories_recursively(${CMAKE_SOURCE_DIR}/Drivers)
 include_sub_directories_recursively(${CMAKE_SOURCE_DIR}/Middlewares)
 include_sub_directories_recursively(${CMAKE_SOURCE_DIR}/bsp)
+include_sub_directories_recursively(${CMAKE_SOURCE_DIR}/algorithm)
 include_sub_directories_recursively(${CMAKE_SOURCE_DIR}/modules)
 include_sub_directories_recursively(${CMAKE_SOURCE_DIR}/application)
 include_sub_directories_recursively(${CMAKE_SOURCE_DIR}/Inc)
 
 # add source, only surfix .c
-file(GLOB_RECURSE SOURCES
+file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS
     "Drivers/*.c"
     "Src/*.c"
     "Middlewares/*.c"
     "bsp/*.c"
+    "algorithm/*.c"
     "modules/*.c"
     "application/*.c"
 )

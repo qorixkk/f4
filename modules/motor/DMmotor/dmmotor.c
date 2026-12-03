@@ -1,4 +1,4 @@
-﻿/**
+/**
  * @file dmmotor.c
  * @author MSC1309
  * @brief 达妙电机驱动，模仿dji_motor.c，对老代码进行优化而产出的统一，稳定的版本
@@ -9,6 +9,7 @@
  */
 
 #include "dmmotor.h"
+#include "bsp_dwt.h"
 #include "memory.h"
 #include "general_def.h"
 #include "user_lib.h"
@@ -109,8 +110,8 @@ DMMotorInstance *DMMotorInit(DMMotor_Init_Config_s *config)
 
     //将注册信息填入实例中
     motor->motor_settings = config->controller_setting_init_config;
-    PIDInit(&motor->speed_PID, &config->controller_param_init_config.speed_PID);
-    PIDInit(&motor->angle_PID, &config->controller_param_init_config.angle_PID);
+    ALG_PID_Init(&motor->speed_PID, &config->controller_param_init_config.speed_PID);
+    ALG_PID_Init(&motor->angle_PID, &config->controller_param_init_config.angle_PID);
     motor->other_angle_feedback_ptr = config->controller_param_init_config.other_angle_feedback_ptr;
     motor->other_speed_feedback_ptr = config->controller_param_init_config.other_speed_feedback_ptr;
     motor->speed_feedforward_ptr = config->controller_param_init_config.speed_feedforward_ptr;
@@ -306,7 +307,7 @@ void DMMotorTask()
                 else
                     pid_measure = measure->total_position;
                 
-                pid_ref = PIDCalculate(&motor->angle_PID, pid_measure, pid_ref); //对总角度进行闭环，而不是单圈角度
+                pid_ref = ALG_PID_Calculate(&motor->angle_PID, pid_ref, pid_measure); //对总角度进行闭环，而不是单圈角度
             }
 
             if ((motor_setting->close_loop_type & SPEED_LOOP) && (motor_setting->outer_loop_type & (ANGLE_LOOP | SPEED_LOOP)))//如果启用了速度环且最外层闭环为角度环或速度环，则计算速度环
@@ -319,7 +320,7 @@ void DMMotorTask()
                 else
                     pid_measure = measure->velocity;
                 
-                pid_ref = PIDCalculate(&motor->speed_PID, pid_measure, pid_ref);//对速度环闭环
+                pid_ref = ALG_PID_Calculate(&motor->speed_PID, pid_ref, pid_measure);//对速度环闭环
             }
 
             
@@ -340,8 +341,8 @@ void DMMotorTask()
             //如果电机被关闭，则清空其PID以及力矩输出
             if (motor->stop_flag == MOTOR_STOP){
                 motor_send_mailbox.torque_des = float_to_uint(0, DM_T_MIN, DM_T_MAX, 12);
-                PIDClear(&motor->angle_PID);
-                PIDClear(&motor->speed_PID);
+                ALG_PID_Reset(&motor->angle_PID);
+                ALG_PID_Reset(&motor->speed_PID);
             }
 
             //将参数按通信协议中的格式填入到tx_buff中

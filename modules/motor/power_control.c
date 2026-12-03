@@ -186,9 +186,9 @@ DJIMotorInstance *PowerControlInit(Motor_Init_Config_s *config)
     instance->motor_settings = config->controller_setting_init_config; // 正反转,闭环类型等
 
     // motor controller init 电机控制器初始化
-    PIDInit(&instance->motor_controller.current_PID, &config->controller_param_init_config.current_PID);
-    PIDInit(&instance->motor_controller.speed_PID, &config->controller_param_init_config.speed_PID);
-    PIDInit(&instance->motor_controller.angle_PID, &config->controller_param_init_config.angle_PID);
+    ALG_PID_Init(&instance->motor_controller.current_PID, &config->controller_param_init_config.current_PID);
+    ALG_PID_Init(&instance->motor_controller.speed_PID, &config->controller_param_init_config.speed_PID);
+    ALG_PID_Init(&instance->motor_controller.angle_PID, &config->controller_param_init_config.angle_PID);
     instance->motor_controller.other_angle_feedback_ptr = config->controller_param_init_config.other_angle_feedback_ptr;
     instance->motor_controller.other_speed_feedback_ptr = config->controller_param_init_config.other_speed_feedback_ptr;
     instance->motor_controller.current_feedforward_ptr = config->controller_param_init_config.current_feedforward_ptr;
@@ -253,7 +253,7 @@ void PowerControl()
             else // MOTOR_FEED
                 pid_measure = measure->speed_aps / 6.0f; // 电机的速度单位是度每秒,转换为rpm
             // 更新pid_ref进入下一个环
-            pid_ref = PIDCalculate(&motor_controller->speed_PID, pid_measure, pid_ref);
+            pid_ref = ALG_PID_Calculate(&motor_controller->speed_PID, pid_ref, pid_measure);
             initial_torque[i] = pid_ref;
             power_control_out[i] = pid_ref;
             A = K1[i] * initial_torque[i] * initial_torque[i];

@@ -26,22 +26,23 @@ void GimbalInit()
         },
         .controller_param_init_config = {
             .angle_PID = {
-                .Kp = 8, // 8
-                .Ki = 0,
-                .Kd = 0,
-                .DeadBand = 0.1,
-                .Improve = PID_Trapezoid_Intergral | PID_Integral_Limit | PID_Derivative_On_Measurement,
-                .IntegralLimit = 100,
-
-                .MaxOut = 500,
+                .k_p = 8.0f, // 8
+                .k_i = 0.0f,
+                .k_d = 0.0f,
+                .i_out_max = 100.0f,
+                .out_max = 500.0f,
+                .d_t = 0.001f,
+                .dead_zone = 0.1f,
+                .d_first = ALG_PID_D_FIRST_ENABLE,
             },
             .speed_PID = {
-                .Kp = 50,  // 50
-                .Ki = 200, // 200
-                .Kd = 0,
-                .Improve = PID_Trapezoid_Intergral | PID_Integral_Limit | PID_Derivative_On_Measurement,
-                .IntegralLimit = 3000,
-                .MaxOut = 20000,
+                .k_p = 50.0f,  // 50
+                .k_i = 200.0f, // 200
+                .k_d = 0.0f,
+                .i_out_max = 3000.0f,
+                .out_max = 20000.0f,
+                .d_t = 0.001f,
+                .d_first = ALG_PID_D_FIRST_ENABLE,
             },
             .other_angle_feedback_ptr = &gimba_IMU_data->YawTotalAngle,
             // 还需要增加角速度额外反馈指针,注意方向,ins_task.md中有c板的bodyframe坐标系说明
@@ -63,20 +64,22 @@ void GimbalInit()
         },
         .controller_param_init_config = {
             .angle_PID = {
-                .Kp = 10, // 10
-                .Ki = 0,
-                .Kd = 0,
-                .Improve = PID_Trapezoid_Intergral | PID_Integral_Limit | PID_Derivative_On_Measurement,
-                .IntegralLimit = 100,
-                .MaxOut = 500,
+                .k_p = 10.0f, // 10
+                .k_i = 0.0f,
+                .k_d = 0.0f,
+                .i_out_max = 100.0f,
+                .out_max = 500.0f,
+                .d_t = 0.001f,
+                .d_first = ALG_PID_D_FIRST_ENABLE,
             },
             .speed_PID = {
-                .Kp = 50,  // 50
-                .Ki = 350, // 350
-                .Kd = 0,   // 0
-                .Improve = PID_Trapezoid_Intergral | PID_Integral_Limit | PID_Derivative_On_Measurement,
-                .IntegralLimit = 2500,
-                .MaxOut = 20000,
+                .k_p = 50.0f,  // 50
+                .k_i = 350.0f, // 350
+                .k_d = 0.0f,   // 0
+                .i_out_max = 2500.0f,
+                .out_max = 20000.0f,
+                .d_t = 0.001f,
+                .d_first = ALG_PID_D_FIRST_ENABLE,
             },
             .other_angle_feedback_ptr = &gimba_IMU_data->Pitch,
             // 还需要增加角速度额外反馈指针,注意方向,ins_task.md中有c板的bodyframe坐标系说明

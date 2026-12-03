@@ -3,7 +3,7 @@
 
 #include "bsp_spi.h"
 #include "bsp_gpio.h"
-#include "controller.h"
+#include "alg_pid.h"
 #include "bsp_pwm.h"
 #include "stdint.h"
 
@@ -47,7 +47,7 @@ typedef struct
     GPIOInstance *gyro_int;
     GPIOInstance *acc_int;
     // 温度控制
-    PIDInstance heat_pid; // 恒温PID
+    ALG_PID_t heat_pid; // 恒温PID
     PWMInstance *heat_pwm; // 加热PWM
     // IMU数据
     float gyro[3];     // 陀螺仪数据,xyz
@@ -85,7 +85,7 @@ typedef struct
     SPI_Init_Config_s spi_acc_config;
     GPIO_Init_Config_s gyro_int_config;
     GPIO_Init_Config_s acc_int_config;
-    PID_Init_Config_s heat_pid_config;
+    ALG_PID_Config_t heat_pid_config;
     PWM_Init_Config_s heat_pwm_config;
 } BMI088_Init_Config_s;
 

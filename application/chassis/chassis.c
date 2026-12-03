@@ -1,4 +1,4 @@
-﻿/**
+/**
  * @file chassis.c
  * @author NeoZeng
  * @brief 底盘应用,负责接收robot_cmd的控制命令并根据命令进行运动学解算,得到输出
@@ -41,7 +41,7 @@ static Subscriber_t *chassis_sub;                   // 用于订阅底盘的控�
 static Chassis_Ctrl_Cmd_s chassis_cmd_recv;         // 底盘接收到的控制命令
 static Chassis_Upload_Data_s chassis_feedback_data; // 底盘回传的反馈数据
 
-static PIDInstance buffer_PID;             // 用于底盘的缓冲能量PID
+static ALG_PID_t buffer_PID;               // 用于底盘的缓冲能量PID
 static referee_info_t *referee_data;       // 用于获取裁判系统的数据
 static Referee_Interactive_info_t ui_data; // UI数据，将底盘中的数据传入此结构体的对应变量中，UI会自动检测是否变化，对应显示UI
 
@@ -62,13 +62,13 @@ void ChassisInit()
         .can_init_config.can_handle = &hcan1,
         .controller_param_init_config = {
             .speed_PID = {
-                .Kp = 4.5, // 4.5
-                .Ki = 0,   // 0
-                .Kd = 0,   // 0
-                .IntegralLimit = 3000,
-                .Improve = PID_Trapezoid_Intergral | PID_Integral_Limit | PID_Derivative_On_Measurement,
-                .MaxOut = 15000,
-                .Output_LPF_RC = 0.3,
+                .k_p = 4.5f, // 4.5
+                .k_i = 0.0f, // 0
+                .k_d = 0.0f, // 0
+                .i_out_max = 3000.0f,
+                .out_max = 15000.0f,
+                .d_t = 0.001f,
+                .d_first = ALG_PID_D_FIRST_ENABLE,
             },
         },
         .controller_setting_init_config = {
@@ -100,15 +100,16 @@ void ChassisInit()
     referee_data = UITaskInit(&huart6, &ui_data); // 裁判系统初始化,会同时初始化UI
 
 /* Buffer环暂未测试，逻辑是计算期望buffer与实际buffer的差值，转换为冗余的功率，todo：输入给功率控制部分，待完善 */
-    PID_Init_Config_s Buffer_pid_conf = {
-        .Kp = 0.1,
-        .Ki = 0,
-        .Kd = 0,
-        .IntegralLimit = 1000,
-        .Improve = PID_Trapezoid_Intergral | PID_Integral_Limit | PID_Derivative_On_Measurement,
-        .MaxOut = 1000,
+    ALG_PID_Config_t Buffer_pid_conf = {
+        .k_p = 0.1f,
+        .k_i = 0.0f,
+        .k_d = 0.0f,
+        .i_out_max = 1000.0f,
+        .out_max = 1000.0f,
+        .d_t = 0.005f,
+        .d_first = ALG_PID_D_FIRST_ENABLE,
     };
-    PIDInit(&buffer_PID, &Buffer_pid_conf); // 缓冲能量PID初始化
+    ALG_PID_Init(&buffer_PID, &Buffer_pid_conf); // 缓冲能量PID初始化
     SuperCap_Init_Config_s cap_conf = {
         .can_config = {
             .can_handle = &hcan2,

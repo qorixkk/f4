@@ -12,7 +12,8 @@
  ******************************************************************************
  */
 #include "ins_task.h"
-#include "controller.h"
+#include "alg_pid.h"
+#include "bsp_dwt.h"
 #include <math.h>
 #include <string.h>
 #include "spi.h"
@@ -24,7 +25,7 @@
 
 static INS_t INS;
 static IMU_Param_t IMU_Param;
-static PIDInstance TempCtrl = {0};
+static ALG_PID_t TempCtrl = {0};
 
 const float xb[3] = {1, 0, 0};
 const float yb[3] = {0, 1, 0};
@@ -48,8 +49,8 @@ static void IMUPWMSet(uint16_t pwm)
  */
 static void IMU_Temperature_Ctrl(void)
 {
-    PIDCalculate(&TempCtrl, BMI088.Temperature, RefTemp);
-    IMUPWMSet(float_constrain(float_rounding(TempCtrl.Output), 0, UINT32_MAX));
+    ALG_PID_Calculate(&TempCtrl, RefTemp, BMI088.Temperature);
+    IMUPWMSet(float_constrain(float_rounding(TempCtrl.out), 0, UINT32_MAX));
 }
 
 // 使用加速度计的数据初始化Roll和Pitch,而Yaw置0,这样可以避免在初始时候的姿态估计误差
@@ -109,14 +110,16 @@ attitude_t *INS_Init(void)
 INS.Roll = vqf_filter.pitch;
 INS.YawTotalAngle = vqf_filter.YawTotalAngle;
     // imu heat init
-    PID_Init_Config_s config = {.MaxOut = 2000,
-                                .IntegralLimit = 300,
-                                .DeadBand = 0,
-                                .Kp = 1000,
-                                .Ki = 20,
-                                .Kd = 0,
-                                .Improve = 0x01}; // enable integratiaon limit
-    PIDInit(&TempCtrl, &config);
+    ALG_PID_Config_t config = {
+        .k_p = 1000.0f,
+        .k_i = 20.0f,
+        .k_d = 0.0f,
+        .i_out_max = 300.0f,
+        .out_max = 2000.0f,
+        .d_t = INS_TASK_PERIOD * 0.001f,
+        .dead_zone = 0.0f,
+    };
+    ALG_PID_Init(&TempCtrl, &config);
 
     // noise of accel is relatively big and of high freq,thus lpf is used
     INS.AccelLPF = 0.0085;

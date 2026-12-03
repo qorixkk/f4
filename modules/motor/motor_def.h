@@ -1,4 +1,4 @@
-﻿/**
+/**
  * @file motor_def.h
  * @author neozng
  * @brief  电机通用的数据结构定义
@@ -11,7 +11,7 @@
 #ifndef MOTOR_DEF_H
 #define MOTOR_DEF_H
 
-#include "controller.h"
+#include "alg_pid.h"
 #include "stdint.h"
 
 #define LIMIT_MIN_MAX(x, min, max) (x) = (((x) <= (min)) ? (min) : (((x) >= (max)) ? (max) : (x)))
@@ -101,9 +101,9 @@ typedef struct
     float *speed_feedforward_ptr;
     float *current_feedforward_ptr;
 
-    PIDInstance current_PID;
-    PIDInstance speed_PID;
-    PIDInstance angle_PID;
+    ALG_PID_t current_PID;
+    ALG_PID_t speed_PID;
+    ALG_PID_t angle_PID;
 
     float pid_ref; // 将会作为每个环的输入和输出顺次通过串级闭环
 } Motor_Controller_s;
@@ -132,9 +132,9 @@ typedef struct
     float *speed_feedforward_ptr;   // 速度前馈数据指针
     float *current_feedforward_ptr; // 电流前馈数据指针
 
-    PID_Init_Config_s current_PID;
-    PID_Init_Config_s speed_PID;
-    PID_Init_Config_s angle_PID;
+    ALG_PID_Config_t current_PID;
+    ALG_PID_Config_t speed_PID;
+    ALG_PID_Config_t angle_PID;
 } Motor_Controller_Init_s;
 
 typedef struct
@@ -145,8 +145,8 @@ typedef struct
     float *speed_feedforward_ptr;   // 速度前馈数据指针
     float *force_feedforward_ptr; // 力矩前馈数据指针
 
-    PID_Init_Config_s speed_PID;
-    PID_Init_Config_s angle_PID;
+    ALG_PID_Config_t speed_PID;
+    ALG_PID_Config_t angle_PID;
 } DMMotor_Controller_Init_s;
 
 /* 用于初始化CAN电机的结构体,各类电机通用 */

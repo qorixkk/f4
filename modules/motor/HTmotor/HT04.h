@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 #include "bsp_can.h"
-#include "controller.h"
+#include "alg_pid.h"
 #include "motor_def.h"
 #include "daemon.h"
 
@@ -45,9 +45,9 @@ typedef struct
 
     Motor_Control_Setting_s motor_settings;
 
-    PIDInstance current_PID;
-    PIDInstance speed_PID;
-    PIDInstance angle_PID;
+    ALG_PID_t current_PID;
+    ALG_PID_t speed_PID;
+    ALG_PID_t angle_PID;
     float *other_angle_feedback_ptr;
     float *other_speed_feedback_ptr;
     float *speed_feedforward_ptr;

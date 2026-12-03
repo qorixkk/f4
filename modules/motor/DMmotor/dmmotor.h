@@ -2,7 +2,7 @@
 #define DMMOTOR_H
 #include <stdint.h>
 #include "bsp_can.h"
-#include "controller.h"
+#include "alg_pid.h"
 #include "motor_def.h"
 
 //以下宏定义在第一次使用DM框架时请务必根据实际情况更改
@@ -71,8 +71,8 @@ typedef struct
 
     //普通模式配置的PID相关设置
     DMMotor_Control_Setting_s motor_settings;
-    PIDInstance speed_PID;
-    PIDInstance angle_PID;
+    ALG_PID_t speed_PID;
+    ALG_PID_t angle_PID;
 
     //普通模式配置的反馈与前馈指针
     float *other_angle_feedback_ptr;

@@ -1,5 +1,6 @@
 #include "bmi088_regNdef.h"
 #include "bmi088.h"
+#include "bsp_dwt.h"
 #include "user_lib.h"
 
 // ---------------------------以下私有函数,用于读写BMI088寄存器封装,blocking--------------------------------//
@@ -435,7 +436,7 @@ BMI088Instance *BMI088Register(BMI088_Init_Config_s *config)
     bmi088_instance->spi_acc = SPIRegister(&config->spi_acc_config);
     bmi088_instance->spi_gyro = SPIRegister(&config->spi_gyro_config);
     bmi088_instance->heat_pwm = PWMRegister(&config->heat_pwm_config);
-    PIDInit(&bmi088_instance->heat_pid, &config->heat_pid_config);
+    ALG_PID_Init(&bmi088_instance->heat_pid, &config->heat_pid_config);
 
     // 初始化acc和gyro
     BMI088_ERORR_CODE_e error = BMI088_NO_ERROR;
