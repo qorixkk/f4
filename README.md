@@ -1,10 +1,10 @@
 # RoboMaster 电控基础框架（STM32F407 / 大疆 C 板）
 
-基于 **STM32F407IGH6** 的机器人电控框架，采用 **bsp / module / application** 三层结构，支持多兵种机器人快速部署与移植。
+基于 **STM32F407IGH6** 的机器人电控框架，采用 **bsp / algorithm / module / application** 四层结构，支持多兵种机器人快速部署与移植。
 
 构建系统为 **CMake + Ninja**，工具链 **arm-none-eabi-gcc**，调试走 **OpenOCD（DAPLink/ST-Link）** 或 J-Link。
 
-> 本工程源自 [HNUYueLuRM/basic_framework](https://github.com/HNUYueLuRM/basic_framework)，在此基础上完成步进电机接入、VQF 姿态解算、CAN 发送队列重构等改动，详见 [本工程的改动](#本工程的改动)。
+> 本工程源自 [HNUYueLuRM/basic_framework](https://github.com/HNUYueLuRM/basic_framework)，在此基础上完成独立算法层重构、纯 C 控制算法库移植（参考 [MermaidFAR/H7_BSP](https://github.com/MermaidFAR/H7_BSP)）、`alg_pid` 全面替换、步进电机接入、VQF 姿态解算、CAN 发送队列重构等改动，详见 [本工程的改动](#本工程的改动)。
 
 ***==别忘了仓库根目录下的 `.Doc` 文件夹中有关于配置环境和开发更详尽的说明！==***
 
@@ -23,15 +23,30 @@ basic_framework/
 │   ├── robot_def.h           全局配置：板型、机械参数、视觉链路
 │   └── robot_task.h          五个 RTOS 任务
 ├── bsp/                      板级支持包，11 类外设
+├── algorithm/                独立算法层（纯 C11，共 15 个模块，均含 .md 学习文档）
+│   ├── alg_common.h          通用单精度安全数学与 NaN/Inf 校验
+│   ├── alg_pid/              带一阶 IIR 微分滤波的增强版 PID（全工程默认 PID）
+│   ├── alg_adrc/             二阶 LADRC + 临界阻尼线性跟踪微分器 TD
+│   ├── alg_eso/              一阶 / 二阶线性扩张状态观测器 LESO
+│   ├── alg_dob/              一阶名义模型 Q 滤波扰动观测器 DOB
+│   ├── alg_smc/              边界层滑模控制 SMC
+│   ├── alg_filter_iir/       一阶低通 / 二阶陷波 / 二阶低通 IIR 滤波器
+│   ├── alg_fuzzy/            双输入多输出零阶 Sugeno 模糊推理
+│   ├── alg_lqr/              定长全状态反馈 LQR
+│   ├── alg_cbf/              控制障碍函数安全滤波（标量解析 + 软松弛 QP）
+│   ├── alg_mpc/              定长线性 MPC（缓存 Riccati + 盒约束 ADMM）
+│   ├── crc/                  CRC8 / CRC16 查表校验
+│   ├── ekf/                  四元数扩展卡尔曼滤波（QuaternionEKF）
+│   ├── kalman_filter/        通用线性/扩展卡尔曼滤波框架
+│   ├── user_lib/             常用数学、限幅与三维向量库
+│   └── vqf/                  VQF 惯性姿态解算
 ├── modules/                  模块层
-│   ├── motor/                DJI / DM / HT / LK / 舵机 / 步进
-│   ├── algorithm/            PID、卡尔曼、QuaternionEKF、VQF、CRC、user_lib
+│   ├── motor/                DJI / DM / HT / LK / 舵机 / 步进 / 功率控制
 │   └── ...                   通信、传感器、UI、守护线程
 ├── Drivers/                  CMSIS + STM32F4xx HAL
-├── Middlewares/              FreeRTOS + CMSIS-DSP
-├── .Doc/                     开发文档（8 篇）
-├── CMakeLists.txt            构建脚本（显式源文件列表）
-├── CMakePresets.json         Debug / Release 预设
+├── Middlewares/              FreeRTOS + CMSIS-DSP + SEGGER RTT
+├── .Doc/                     开发文档（9 篇）
+├── CMakeLists.txt            构建脚本（递归包含头文件与 GLOB_RECURSE 收集源码）
 └── basic_framework.ioc       CubeMX 工程
 ```
 
@@ -46,15 +61,25 @@ basic_framework/
 | 功能 | gpio(exti)、pwm、adc |
 | 辅助 | dwt（微秒级计时） |
 
+### algorithm（算法层）
+
+全部模块均为纯 C11 实现，每个子目录均配有 `.md` 学习文档（含公式推导、参数说明、C 代码示例与调参注意事项）：
+
+| 类别 | 模块 | 说明 |
+|---|---|---|
+| 经典与现代控制 | **[alg_pid](algorithm/alg_pid/alg_pid.md)**、**[alg_adrc](algorithm/alg_adrc/alg_adrc.md)**、**[alg_smc](algorithm/alg_smc/alg_smc.md)**、**[alg_fuzzy](algorithm/alg_fuzzy/alg_fuzzy.md)**、**[alg_lqr](algorithm/alg_lqr/alg_lqr.md)**、**[alg_mpc](algorithm/alg_mpc/alg_mpc.md)** | 全工程电机与温控已统一迁移至 `alg_pid`；其余控制律按需选用 |
+| 扰动观测与安全滤波 | **[alg_eso](algorithm/alg_eso/alg_eso.md)**、**[alg_dob](algorithm/alg_dob/alg_dob.md)**、**[alg_cbf](algorithm/alg_cbf/alg_cbf.md)** | 一/二阶 LESO、Q 滤波 DOB、标量/QP 控制障碍函数安全滤网 |
+| 滤波与姿态解算 | **[alg_filter_iir](algorithm/alg_filter_iir/alg_filter_iir.md)**、**[kalman_filter](algorithm/kalman_filter/kalman_filter.md)**、**[ekf](algorithm/ekf/ekf.md)**、**[vqf](algorithm/vqf/vqf.md)** | 一/二阶 IIR、通用 KF、四元数 EKF 与 VQF 姿态解算 |
+| 基础数学与校验 | `alg_common.h`、**[user_lib](algorithm/user_lib/user_lib.md)**、**[crc](algorithm/crc/crc.md)** | 单精度安全数学、三维向量、CRC8 / CRC16 校验 |
+
 ### module（模块层）
 
 | 类别 | 模块 |
 |---|---|
-| 电机 | **DJI**、**DM 达妙**、**HT 海泰**、**LK 瓴控**、**servo 舵机**、**step_motor 步进（张大头 ZDT，CAN）** |
+| 电机 | **DJI**、**DM 达妙**、**HT 海泰**、**LK 瓴控**、**servo 舵机**、**step_motor 步进（张大头 ZDT，CAN）**、**power_control** |
 | 通信 | can_comm（多板）、unicomm、standard_cmd、master_machine、referee（裁判系统 v2.0.0）、bluetooth、remote（DT7/DR16） |
 | 传感器 | BMI088、ist8310、encoder、TFminiPlus |
 | 功能 | super_cap（超级电容）、oled、alarm（蜂鸣器）、daemon（守护线程）、message_center（发布订阅） |
-| 算法 | controller(PID)、kalman_filter、QuaternionEKF、**VQF_filter**、crc8/crc16、user_lib |
 
 ### application（应用层）
 
@@ -113,20 +138,15 @@ RNG / RTC / CRC    DMA                USB (CDC)
 ### 命令行方式
 
 ```powershell
-cmake --preset Debug
-cmake --build --preset Debug
+cmake -S . -B build -G Ninja
+cmake --build build
 ```
 
 链接阶段由 `-Wl,--print-memory-usage` 打印各内存区占用，`POST_BUILD` 再生成 `.hex` / `.bin` 并报告大小。关注 FLASH / RAM 的百分比即可。
 
-### ⚠️ 新增源文件必须手动登记
+### 新增源文件说明
 
-`CMakeLists.txt` 的 `target_sources` 是**显式列表，不是 GLOB**：
-
-- 新建 `.cpp` / `.c` → 在 `target_sources(...)` 里加一行
-- 新建目录 → 在 `target_include_directories(...)` 里加一行
-
-漏加的典型症状：头文件能找到、声明没问题，但链接期报 `undefined reference to XXX`。改完 `CMakeLists.txt` 后 `cmake --build` 会自动重新 configure，不用手动 clean。
+`CMakeLists.txt` 会自动递归包含 `Drivers/`、`Middlewares/`、`bsp/`、`algorithm/`、`modules/`、`application/`、`Inc/` 下的子目录，并通过 `GLOB_RECURSE` 收集其中的 `.c` 文件。新建 `.c` 文件或子目录后，重新执行一次 `cmake -S . -B build -G Ninja` 刷新缓存即可参与编译。
 
 ## 烧录与调试
 
@@ -158,7 +178,7 @@ J-Link 的配置保留在 `openocd_jlink.cfg` 与 `stm32.jflash`。
 
 ## 设计约定
 
-1. **三层单向依赖**：`application → module → bsp`，反向不成立。底层需要回调上层时，通过初始化时注册的**函数指针**完成，不在 bsp 里 include 上层头文件。
+1. **分层单向依赖**：`application → module → bsp`，反向不成立；`algorithm` 作为独立的纯算法层，不反向依赖 `bsp` / `module` / `application`，可供上层各模块按需调用。底层需要回调上层时，通过初始化时注册的**函数指针**完成，不在 bsp 里 include 上层头文件。
 2. **实例化风格**：每个 bsp 都有一个 `XXXInstance`，通过 `XXXRegister(&config)` 拿到实例指针（C 里模拟 `this`），后续调用都传入该指针。
 3. **app 之间用 pub-sub**：`message_center` 解耦，避免应用互相 include。
 4. **配置集中在 `robot_def.h`**：板型、机械参数、视觉链路都在这里切换。
@@ -167,8 +187,10 @@ J-Link 的配置保留在 `openocd_jlink.cfg` 与 `stm32.jflash`。
 
 相对上游 `basic_framework`：
 
+- **算法层独立与控制算法扩充**：将 `algorithm/` 从 `modules/` 抽离为顶层独立目录；参考 [MermaidFAR/H7_BSP](https://github.com/MermaidFAR/H7_BSP) 以纯 C11 移植 `alg_pid`、`alg_adrc`、`alg_eso`、`alg_dob`、`alg_smc`、`alg_filter_iir`、`alg_fuzzy`、`alg_lqr`、`alg_cbf`、`alg_mpc` 共 10 个模块，并为全部 15 个算法模块补齐 UTF-8 中文注释与 `.md` 学习文档
+- **PID 全面升级**：使用 `alg_pid`（支持一阶 IIR 微分滤波、连续死区、变速积分、积分分离、前馈与 NaN 原子提交保护）全面替换原有 `controller.c/.h`，并同步适配所有电机驱动、IMU 温控与应用层配置（顺带修复 `LK9025.c` 原速度环误调 `angle_PID` 的笔误）
 - **步进电机接入**：新增 `modules/motor/step_motor`，支持张大头（ZDT）系列，走 CAN 通信
-- **姿态解算**：引入 VQF（`modules/algorithm/VQF_filter.c`），与原有 `QuaternionEKF` 并存，可按需切换
+- **姿态解算**：引入 VQF（`algorithm/vqf/VQF_filter.c`），与原有 `QuaternionEKF` 并存，可按需切换
 - **CAN 发送重构**：发送改为循环队列，不再忙等；开启 CAN1_TX / CAN2_TX / SCE 中断；`CANTransmit` 参数列表重新封装并做上层适配
 - **裁判系统**：协议更新至 v2.0.0，封装图传链路
 - **达妙电机驱动**：更新 DM 电机驱动
@@ -189,7 +211,7 @@ J-Link 的配置保留在 `openocd_jlink.cfg` 与 `stm32.jflash`。
 - [让VSCode成为更称手的IDE](.Doc/让VSCode成为更称手的IDE.md) — 插件与个性化配置
 - [版本更替](.Doc/版本更替.md) — 各版本改动记录
 
-每个 `bsp/` 和 `modules/` 的子目录里还有各自的说明文档，包含接口说明和测试用例。
+每个 `algorithm/`、`bsp/` 和 `modules/` 的子目录里还有各自的说明/学习文档，包含原理、接口说明和代码示例。
 
 ## 运行单个 bsp/module 测试
 
@@ -212,4 +234,4 @@ J-Link 的配置保留在 `openocd_jlink.cfg` 与 `stm32.jflash`。
 
 框架设计与实现源自 **[HNUYueLuRM/basic_framework](https://github.com/HNUYueLuRM/basic_framework)**（湖南大学岳麓电控）。
 
-其上游参考了哈尔滨工业大学（深圳）南工骁鹰战队的 EC_framework 与 RoboMaster 官方 RoboRTS-firmware；姿态解算改进自哈尔滨工程大学创梦之翼的四元数 EKF；裁判系统数据解析移植自深圳大学 RoboPilot 2021 年电控英雄开源代码。
+其上游参考了哈尔滨工业大学（深圳）南工骁鹰战队的 EC_framework 与 RoboMaster 官方 RoboRTS-firmware；姿态解算改进自哈尔滨工程大学创梦之翼的四元数 EKF；裁判系统数据解析移植自深圳大学 RoboPilot 2021 年电控英雄开源代码；独立算法层中的进阶控制与滤波模块（PID/ADRC/ESO/DOB/SMC/IIR/Fuzzy/LQR/CBF/MPC）参考并纯 C 移植自 **[MermaidFAR/H7_BSP](https://github.com/MermaidFAR/H7_BSP)**（基于 USTC-RoboWalker `damiao_mc02_bsp`）。
