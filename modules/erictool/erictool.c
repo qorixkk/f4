@@ -137,7 +137,7 @@ static void erictool_uart_rx_callback(void)
     }
     EricToolFeedRxBytes(uart_active_inst,
                         uart_active_inst->usart->recv_buff,
-                        uart_active_inst->usart->recv_buff_size);
+                        uart_active_inst->usart->rx_len);
 }
 
 static void erictool_usb_rx_callback(uint16_t recv_len)
