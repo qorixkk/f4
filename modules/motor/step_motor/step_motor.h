@@ -5,8 +5,19 @@
 #include "motor_def.h"
 #include <stdint.h>
 
-#define STEP_MOTOR_CNT             6
+#define STEP_MOTOR_CNT              6
 #define STEP_MOTOR_CMD_INTERVAL_MS  10
+#define STEP_MOTOR_BOOT_DELAY_MS    500U // 上电等待驱动板自检完成，避免同时上电丢首帧
+#define STEP_MOTOR_MAX_SPEED_RPM    5000U
+
+/* 速度模式控制命令（便于应用层保存或调试器在线修改） */
+typedef struct
+{
+    uint8_t enable;       // 1: 使能并运行, 0: 立即停止
+    uint8_t direction;    // 0: 正转(CW), 1: 反转(CCW)
+    uint16_t speed_rpm;   // 目标转速 0~5000 RPM
+    uint8_t acceleration; // 加速度档位 0~255，0 表示直接启动
+} StepMotor_SpeedCmd_s;
 
 /* 步进电机初始化配置 */
 typedef struct
@@ -80,6 +91,11 @@ void StepMotorSetPosition(
     uint32_t pulses,
     uint8_t absolute);
 
+
+/* 按速度模式命令结构体同步电机启停与速度目标（适合在控制任务中周期调用） */
+void StepMotorApplySpeedCmd(
+    StepMotorInstance *motor,
+    const volatile StepMotor_SpeedCmd_s *cmd);
 
 void StepMotorControl(void);
 
