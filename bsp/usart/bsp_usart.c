@@ -1,4 +1,4 @@
-﻿/**
+/**
  * @file bsp_usart.c
  * @author neozng
  * @brief  串口bsp层的实现
@@ -78,13 +78,12 @@ void USARTSend(USARTInstance *_instance, uint8_t *send_buf, uint16_t send_size, 
     }
 }
 
-/* 串口发送时,gstate会被设为BUSY_TX */
+/* 串口空闲时 gState 为 HAL_UART_STATE_READY (0x20U) */
 uint8_t USARTIsReady(USARTInstance *_instance)
 {
-    if (_instance->usart_handle->gState | HAL_UART_STATE_BUSY_TX)
+    if (_instance == NULL || _instance->usart_handle == NULL)
         return 0;
-    else
-        return 1;
+    return (_instance->usart_handle->gState == HAL_UART_STATE_READY) ? 1 : 0;
 }
 
 /**

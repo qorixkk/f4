@@ -85,7 +85,7 @@ basic_framework/
 | 电机 | **DJI**、**DM 达妙**、**HT 海泰**、**LK 瓴控**、**servo 舵机**、**step_motor 步进（张大头 ZDT，CAN）**、**power_control** |
 | 通信 | can_comm（多板）、unicomm、standard_cmd、master_machine、referee（裁判系统 v2.0.0）、bluetooth、remote（DT7/DR16） |
 | 传感器 | imu（BMI088 驱动 + VQF/EKF 姿态解算 + 恒温控制）、ist8310、encoder、TFminiPlus |
-| 功能 | super_cap（超级电容）、oled、alarm（蜂鸣器）、daemon（守护线程）、message_center（发布订阅） |
+| 功能 | super_cap（超级电容）、oled、alarm（蜂鸣器）、daemon（守护线程）、message_center（发布订阅）、erictool（VOFA+ JustFloat 波形与在线调参） |
 
 ### application（应用层）
 
