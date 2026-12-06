@@ -1,3 +1,11 @@
+/**
+ * @file robot_cmd.cpp
+ * @brief 机器人控制指令中心（RobotCmd）应用实现
+ *
+ * 汇聚遥控器（DT7/DR16）、键鼠与上位机视觉输入，计算云台相对底盘偏航角，
+ * 运行急停/恢复安全状态机，并通过单板 Topic 或双板 CAN 通信向底盘、云台与发射机构分发控制指令。
+ */
+
 #include "robot_cmd.hpp"
 
 // CubeMX HAL handles
@@ -26,12 +34,18 @@ inline constexpr float kPitchHorizonAngle =
 
 } // namespace
 
+/**
+ * @brief 获取 RobotCmd 全局单例引用
+ */
 RobotCmd &RobotCmd::instance() noexcept
 {
     static RobotCmd s_instance;
     return s_instance;
 }
 
+/**
+ * @brief 初始化遥控器、视觉通信、步进电机以及单板 Topic / 双板 CAN 通信通道
+ */
 void RobotCmd::init()
 {
     mod::StepMotor::Config step_config1{};
@@ -75,9 +89,13 @@ void RobotCmd::init()
     robot_state_ = RobotStatus::Ready; // 启动时机器人进入工作模式，后续加入所有应用初始化完成之后再进入
 }
 
+/**
+ * @brief 根据 Yaw 电机单圈绝对角度与正方向零点，计算云台相对底盘的偏航夹角（归一化至 [-180°, 180°]）
+ */
 void RobotCmd::calcOffsetAngle()
 {
     const float angle = static_cast<float>(gimbal_fetch_data_.yaw_motor_single_round_angle);
+    // 按标定零点所在半圈分别做过零归一化，确保底盘跟随与坐标变换取最短旋转路径
     if constexpr (kYawEcdGreaterThan4096) {
         if (angle > kYawAlignAngle && angle <= 180.0f + kYawAlignAngle) {
             chassis_cmd_send_.offset_angle = angle - kYawAlignAngle;
@@ -97,6 +115,9 @@ void RobotCmd::calcOffsetAngle()
     }
 }
 
+/**
+ * @brief 遥控器调试模式：将左右拨杆、拨盘开关与滚轮映射为底盘、云台及发射控制指令
+ */
 void RobotCmd::remoteControlSet()
 {
     const auto &rc = mod::RemoteControl::instance().data();
@@ -156,6 +177,9 @@ void RobotCmd::remoteControlSet()
     shoot_cmd_send_.shoot_rate = 8.0f;
 }
 
+/**
+ * @brief 键鼠操作模式：将 WASD、鼠标位移与功能快捷键映射为底盘、云台及发射控制指令
+ */
 void RobotCmd::mouseKeySet()
 {
     using KeyIdx             = mod::RemoteControl::KeyIndex;
@@ -238,6 +262,9 @@ void RobotCmd::mouseKeySet()
     }
 }
 
+/**
+ * @brief 紧急停机与恢复状态机：拨轮下拨超限触发全车零力锁存，右开关拨上解除急停恢复就绪
+ */
 void RobotCmd::emergencyHandler()
 {
     const auto &rc = mod::RemoteControl::instance().data();
@@ -261,6 +288,9 @@ void RobotCmd::emergencyHandler()
     }
 }
 
+/**
+ * @brief 控制中心周期任务：拉取各子系统反馈、计算偏航角、执行模式决策与急停检查并下发指令
+ */
 void RobotCmd::task()
 {
     // 从其他应用获取回传数据

@@ -1,3 +1,11 @@
+/**
+ * @file dmmotor.cpp
+ * @brief 达妙（DM）无刷关节电机驱动实现
+ *
+ * 支持 MIT 阻抗控制模式与普通串级 PID 力矩控制模式，包含 MIT 协议定点量化/反量化、
+ * 8 字节 CAN 位打包与解包、多圈位置展开以及通信断链自动恢复机制。
+ */
+
 #include "dmmotor.hpp"
 
 #include "bsp_dwt.h"
@@ -15,6 +23,9 @@ std::array<DmMotor, DmMotor::kMaxCount> DmMotor::s_pool_{};
 std::size_t DmMotor::s_pool_used_ = 0;
 uint8_t DmMotor::s_cycle_cnt_ = 0;
 
+/**
+ * @brief 将浮点物理量线性量化为指定位宽的无符号整数（MIT 协议编码用）
+ */
 uint16_t DmMotor::floatToUint(float x, float x_min, float x_max, uint8_t bits) noexcept
 {
     const float span = x_max - x_min;
@@ -22,6 +33,9 @@ uint16_t DmMotor::floatToUint(float x, float x_min, float x_max, uint8_t bits) n
     return static_cast<uint16_t>((x - offset) * static_cast<float>((1U << bits) - 1U) / span);
 }
 
+/**
+ * @brief 将指定位宽的无符号整数线性反量化为浮点物理量（MIT 协议解码用）
+ */
 float DmMotor::uintToFloat(int x_int, float x_min, float x_max, int bits) noexcept
 {
     const float span = x_max - x_min;
@@ -29,6 +43,9 @@ float DmMotor::uintToFloat(int x_int, float x_min, float x_max, int bits) noexce
     return static_cast<float>(x_int) * span / static_cast<float>((1 << bits) - 1) + offset;
 }
 
+/**
+ * @brief 发送达妙电机模式/功能控制帧（前 7 字节固定 0xFF，末字节为命令码）
+ */
 void DmMotor::setMode(Mode cmd)
 {
     uint8_t *tx_buff = can_device_.txBuff();
@@ -37,6 +54,16 @@ void DmMotor::setMode(Mode cmd)
     can_device_.transmit(8);
 }
 
+/**
+ * @brief 将 MIT 协议 5 个定点控制量按位打包为 8 字节 CAN 帧并发送
+ *
+ * 位布局（64 bit）：
+ * - position_des : 16 bit -> buff[0][7:0], buff[1][7:0]
+ * - velocity_des : 12 bit -> buff[2][7:0], buff[3][7:4]
+ * - kp           : 12 bit -> buff[3][3:0], buff[4][7:0]
+ * - kd           : 12 bit -> buff[5][7:0], buff[6][7:4]
+ * - torque_des   : 12 bit -> buff[6][3:0], buff[7][7:0]
+ */
 void DmMotor::packAndTransmit(const SendMailbox &mailbox)
 {
     uint8_t *tx_buff = can_device_.txBuff();
@@ -51,6 +78,9 @@ void DmMotor::packAndTransmit(const SendMailbox &mailbox)
     can_device_.transmit(8);
 }
 
+/**
+ * @brief CAN 接收中断回调，将反馈帧分发至对应达妙电机实例
+ */
 void DmMotor::decodeCallback(bsp::CanDevice *motor_can)
 {
     if (motor_can == nullptr || motor_can->owner() == nullptr)
@@ -61,6 +91,16 @@ void DmMotor::decodeCallback(bsp::CanDevice *motor_can)
     motor->decode(motor_can->rxBuff());
 }
 
+/**
+ * @brief 解码达妙电机 8 字节 CAN 反馈帧并更新多圈累计位置
+ *
+ * 反馈帧格式：
+ * - buff[0][7:4] : 错误/状态码
+ * - buff[1..2]   : 16 位位置
+ * - buff[3], buff[4][7:4] : 12 位速度
+ * - buff[4][3:0], buff[5] : 12 位力矩
+ * - buff[6], buff[7]      : MOS 温度与转子线圈温度
+ */
 void DmMotor::decode(const uint8_t *rx_buff)
 {
     rx_refresh_dt_ = 0;
@@ -101,6 +141,9 @@ void DmMotor::decode(const uint8_t *rx_buff)
     measure_.total_position = measure_.position + static_cast<float>(measure_.total_round) * 2.0f * kPosMax;
 }
 
+/**
+ * @brief 通信状态自动恢复：电机失能时重新使能，通信丢失错误时发送清除错误帧
+ */
 void DmMotor::autoRecoverComm()
 {
     if (measure_.state == ErrState::Disable)
@@ -113,6 +156,9 @@ void DmMotor::autoRecoverComm()
     }
 }
 
+/**
+ * @brief 将当前实例登记到静态管理数组，供周期任务遍历调度
+ */
 bool DmMotor::registerSelf()
 {
     if (!registered_)
@@ -128,6 +174,9 @@ bool DmMotor::registerSelf()
     return true;
 }
 
+/**
+ * @brief 以普通串级 PID（力矩输出）模式初始化达妙电机
+ */
 bool DmMotor::init(const DmMotorInitConfig &config)
 {
     if (!registered_ && s_count_ >= kMaxCount)
@@ -174,6 +223,9 @@ bool DmMotor::init(const DmMotorInitConfig &config)
     return true;
 }
 
+/**
+ * @brief 以 MIT 阻抗控制模式初始化达妙电机
+ */
 bool DmMotor::init(const MitInitConfig &config)
 {
     if (!registered_ && s_count_ >= kMaxCount)
@@ -220,6 +272,9 @@ bool DmMotor::init(const MitInitConfig &config)
     return true;
 }
 
+/**
+ * @brief 从静态对象池分配并注册普通闭环模式的达妙电机实例
+ */
 DmMotor *DmMotor::registerInstance(const DmMotorInitConfig &config)
 {
     if (s_pool_used_ >= kMaxCount)
@@ -236,6 +291,9 @@ DmMotor *DmMotor::registerInstance(const DmMotorInitConfig &config)
     return motor;
 }
 
+/**
+ * @brief 从静态对象池分配并注册 MIT 模式的达妙电机实例
+ */
 DmMotor *DmMotor::registerInstance(const MitInitConfig &config)
 {
     if (s_pool_used_ >= kMaxCount)
@@ -252,21 +310,33 @@ DmMotor *DmMotor::registerInstance(const MitInitConfig &config)
     return motor;
 }
 
+/**
+ * @brief 使能电机控制输出
+ */
 void DmMotor::enable() noexcept
 {
     stop_flag_ = MotorWorkingState::Enabled;
 }
 
+/**
+ * @brief 停止电机控制输出（发送零力矩/零刚度指令）
+ */
 void DmMotor::stop() noexcept
 {
     stop_flag_ = MotorWorkingState::Stop;
 }
 
+/**
+ * @brief 设置普通闭环模式下的目标参考值
+ */
 void DmMotor::setRef(float ref) noexcept
 {
     pid_ref_ = ref;
 }
 
+/**
+ * @brief 判断电机是否在线（已收到首帧、无通信丢失标志且刷新计数未超时）
+ */
 bool DmMotor::isOnline() const noexcept
 {
     return rx_init_flag_ &&
@@ -274,17 +344,26 @@ bool DmMotor::isOnline() const noexcept
            rx_refresh_dt_ < kOfflineRefreshThreshold;
 }
 
+/**
+ * @brief 将当前机械位置标定为电机编码器零点
+ */
 void DmMotor::caliEncoder()
 {
     setMode(Mode::SetZero);
     bsp::Dwt::delay(0.01f);
 }
 
+/**
+ * @brief 动态切换外环闭环类型（位置环 / 速度环）
+ */
 void DmMotor::setOuterLoop(CloseLoopType type) noexcept
 {
     motor_settings_.outer_loop_type = type;
 }
 
+/**
+ * @brief 动态切换位置环或速度环的反馈源（编码器 / 外部传感器）
+ */
 void DmMotor::changeFeed(CloseLoopType loop, FeedbackSource type) noexcept
 {
     if (loop == CloseLoopType::AngleLoop)
@@ -297,6 +376,9 @@ void DmMotor::changeFeed(CloseLoopType loop, FeedbackSource type) noexcept
     }
 }
 
+/**
+ * @brief 达妙电机分频周期控制任务，按模式执行 MIT 打包或串级 PID 力矩解算并发送
+ */
 void DmMotor::task()
 {
     if (s_count_ == 0)
@@ -304,6 +386,7 @@ void DmMotor::task()
         return;
     }
 
+    // 按 kTaskCycle 分频执行，避免 CAN 总线发送过密
     ++s_cycle_cnt_;
     if (s_cycle_cnt_ != kTaskCycle)
     {
@@ -328,6 +411,7 @@ void DmMotor::task()
 
         if (motor->working_type_ == ControlMode::Mit)
         {
+            // MIT 模式：直接量化目标位置、速度、前馈力矩与刚度/阻尼系数
             const float sign = (setting.motor_reverse_flag == MotorDirection::Reverse) ? -1.0f : 1.0f;
 
             mailbox.position_des = floatToUint(sign * motor->mit_ref_angle_, kPosMin, kPosMax, 16);
@@ -336,6 +420,7 @@ void DmMotor::task()
             mailbox.kp = floatToUint(motor->mit_kp_, kKpMin, kKpMax, 12);
             mailbox.kd = floatToUint(motor->mit_kd_, kKdMin, kKdMax, 12);
 
+            // 急停时将刚度、阻尼与力矩全置零，使电机进入自由卸载状态
             if (motor->stop_flag_ == MotorWorkingState::Stop)
             {
                 mailbox.torque_des = floatToUint(0.0f, kTorqueMin, kTorqueMax, 12);
@@ -347,6 +432,7 @@ void DmMotor::task()
         }
         else if (motor->working_type_ == ControlMode::Normal)
         {
+            // 普通模式：上位机完成位置->速度串级 PID 及前馈计算，仅下发纯力矩指令（kp=kd=0）
             float pid_ref = motor->pid_ref_;
             float pid_measure = 0.0f;
 

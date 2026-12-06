@@ -47,11 +47,21 @@ bool getPoleDistance(float b0, float omega_o, float d_t, float &inverse, float &
  * EsoFirstOrder
  * ============================================================================ */
 
+/**
+ * @brief 构造一阶线性扩张状态观测器 (LESO) 并初始化极点配置增益
+ * @param b0      控制增益估计值（非零）
+ * @param omega_o 观测器带宽（rad/s，> 0）
+ * @param d_t     采样周期（s，> 0）
+ */
 EsoFirstOrder::EsoFirstOrder(float b0, float omega_o, float d_t)
 {
     init(b0, omega_o, d_t);
 }
 
+/**
+ * @brief 初始化一阶 LESO 的离散观测器增益并复位状态
+ * @return 参数合法返回 true
+ */
 bool EsoFirstOrder::init(float b0, float omega_o, float d_t)
 {
     float inverse = 0.0f;
@@ -77,6 +87,11 @@ bool EsoFirstOrder::init(float b0, float omega_o, float d_t)
     return reset(0.0f);
 }
 
+/**
+ * @brief 将一阶 LESO 复位到指定初始观测输出（扰动估计归零）
+ * @param initial_y 初始输出值
+ * @return 输入有效返回 true，NaN/Inf 返回 false
+ */
 bool EsoFirstOrder::reset(float initial_y)
 {
     if (!std::isfinite(initial_y))
@@ -89,6 +104,12 @@ bool EsoFirstOrder::reset(float initial_y)
     return true;
 }
 
+/**
+ * @brief 执行一拍一阶 LESO 预测与新息校正更新
+ * @param measurement   当前输出测量值 y[k]
+ * @param applied_input 上一拍实际控制输入 u[k-1]
+ * @return 更新有效返回 true；若产生非有限值则保留旧状态并返回 false
+ */
 bool EsoFirstOrder::update(float measurement, float applied_input)
 {
     /* 1. 基于上一拍状态与实际输入进行一步前向预测 */
@@ -116,11 +137,21 @@ bool EsoFirstOrder::update(float measurement, float applied_input)
  * EsoSecondOrder
  * ============================================================================ */
 
+/**
+ * @brief 构造二阶线性扩张状态观测器 (LESO) 并初始化极点配置增益
+ * @param b0      控制增益估计值（非零）
+ * @param omega_o 观测器带宽（rad/s，> 0）
+ * @param d_t     采样周期（s，> 0）
+ */
 EsoSecondOrder::EsoSecondOrder(float b0, float omega_o, float d_t)
 {
     init(b0, omega_o, d_t);
 }
 
+/**
+ * @brief 初始化二阶 LESO 的离散观测器增益并复位状态
+ * @return 参数合法返回 true
+ */
 bool EsoSecondOrder::init(float b0, float omega_o, float d_t)
 {
     float inverse = 0.0f;
@@ -150,6 +181,12 @@ bool EsoSecondOrder::init(float b0, float omega_o, float d_t)
     return reset(0.0f, 0.0f);
 }
 
+/**
+ * @brief 将二阶 LESO 复位到指定初始位置与速度（扰动估计归零）
+ * @param initial_y  初始位置
+ * @param initial_dy 初始速度
+ * @return 输入有效返回 true，NaN/Inf 返回 false
+ */
 bool EsoSecondOrder::reset(float initial_y, float initial_dy)
 {
     if (!std::isfinite(initial_y) || !std::isfinite(initial_dy))
@@ -163,6 +200,12 @@ bool EsoSecondOrder::reset(float initial_y, float initial_dy)
     return true;
 }
 
+/**
+ * @brief 执行一拍二阶 LESO 匀加速预测与新息校正更新
+ * @param measurement   当前位置测量值 y[k]
+ * @param applied_input 上一拍实际控制输入 u[k-1]
+ * @return 更新有效返回 true；若产生非有限值则保留旧状态并返回 false
+ */
 bool EsoSecondOrder::update(float measurement, float applied_input)
 {
     /* 1. ZOH 匀加速一步预测（包含 0.5 * a * dt^2 项） */

@@ -1,51 +1,111 @@
-﻿# application
+# application
 
+这是 `application` 层（命名空间 `app`，C++20 面向对象架构）的总览说明。
 
-这是application层的说明。
+## 文件结构
 
-> todo: 是否有必要将所有电机等模块的初始化参数放到一个头文件？
+```
+application/
+├── robot.h / robot.cpp        整车装配 app::Robot 与 C 桥接函数 RobotInit() / RobotTask()
+├── robot_def.hpp              全局板型宏、constexpr 机械参数、控制模式 enum class、消息结构体
+├── robot_task.hpp             五个 FreeRTOS 任务统一创建与调度（app::RobotTasks）
+├── cmd/                       核心指令应用 app::RobotCmd
+├── chassis/                   底盘应用 app::Chassis
+├── gimbal/                    云台应用 app::Gimbal
+└── shoot/                     发射机构应用 app::Shoot
+```
 
 ## 使用说明
 
-在main函数中包含`robot.h`头文件，这是对整车的抽象。将`INStask`，`motortask`，`ledtask`，`monitortask`这四个task加入`freertos.c`中，创建对应的任务，设置合适的任务运行间隔；然后将`robottask`放入freertos.c中，同样以一定的频率运行。 在初始化实时系统之前，在`main()`中调用`RobotInit()`进行整车的初始化。
+在 CubeMX 生成的 `Src/main.c`（C11）中包含 `robot.h`，在启动 FreeRTOS 调度器（`MX_FREERTOS_Init()` / `osKernelStart()`）之前调用 `RobotInit()` 即可完成整车初始化。`robot.h` 通过 `extern "C"` 将 C++ 入口 `app::Robot::init()` / `app::Robot::task()` 桥接给 C 代码：
 
-**关于运行的任务**，INStask的运行频率必须为1kHz，motortask推荐的运行频率为200Hz\~1000Hz（详情见module/motor/motor_task.c），在MotorTask内部，对于高实时性要求的电机可以提升到1kHz，不过要注意CAN总线的负载。monitortask的运行频率为100Hz；robottask的运行频率推荐为150Hz以上，应当高于视觉发送的频率，若后续使用插帧，同样应该保证不低过motortask太多。
+```cpp
+// application/robot.cpp
+void Robot::init() {
+    __disable_irq();
+    bsp::init();
+#if defined(ONE_BOARD) || defined(GIMBAL_BOARD)
+    RobotCmd::instance().init();
+    // Gimbal::instance().init();
+    // Shoot::instance().init();
+#endif
+#if defined(ONE_BOARD) || defined(CHASSIS_BOARD)
+    Chassis::instance().init();
+#endif
+    RobotTasks::init(); // 统一创建 5 个 FreeRTOS 任务
+    __enable_irq();
+}
+```
 
-若使用双板，则在`robot_def.h`中给对应的开发板设定宏定义，如底盘板使用`#define CHASSIS_BOARD`，云台板使用`#define GIMBAL_BOARD`；单个开发板控制整车，则定义`#define ONE_BOARD`。在每个应用中，都已经使用编译预处理指令完成条件编译，会自动根据设定的宏切换功能。使用双板的时候，目前板间通信通过CAN完成，因此两个开发板会挂载在一条总线上，在两个开发板对这条总线的其他使用CAN的设备进行配置时注意**不要发生ID冲突**，还要注意**防止负载过大**。
+> **注意**：在 `Robot::init()` 执行期间全局中断处于关闭状态，请勿在各应用的 `init()` 中调用依赖中断的延时（如 `HAL_Delay()`）；若必须延时，仅允许使用 `bsp::Dwt::delay()`。
 
-**同样，在该文件中你需要修改一些关于机器人的参数**。比如底盘和云台对齐时yaw电机编码器的值，拨盘的单圈载弹量、底盘的轴距等等。
+### FreeRTOS 任务配置（`robot_task.hpp`）
 
+`app::RobotTasks::init()` 会自动创建以下 5 个常驻任务（无需手动在 `freertos.c` 中重复创建），并调用 `mod::HtMotor::controlInit()`：
 
+| 任务名 | 入口函数 | 优先级 | 栈大小 | 运行频率 | 说明 |
+|---|---|---|---|---|---|
+| `instask` | `app::RobotTasks::insTask` | `osPriorityAboveNormal` | 1024 | 1 kHz (`osDelay(1)`) | 阻塞读取 BMI088 并执行姿态解算，同时调用 `mod::MasterProcess::instance().visionSend()` |
+| `motortask` | `app::RobotTasks::motorTask` | `osPriorityNormal` | 256 | 1 kHz (`osDelay(1)`) | 调用 `mod::MotorTask::control()` 完成全部电机闭环计算与 CAN 发送 |
+| `daemontask` | `app::RobotTasks::daemonTask` | `osPriorityNormal` | 128 | 100 Hz (`osDelay(10)`) | 调用 `mod::Daemon::task()`、`bsp::UsartDevice::recoverTask()`、`mod::Buzzer::task()` |
+| `robottask` | `app::RobotTasks::robotTask` | `osPriorityNormal` | 1024 | 200 Hz (`osDelay(5)`) | 调用 `app::Robot::task()` 驱动各应用主循环（平衡车等高动态场景可提升至 1 kHz） |
+| `uitask` | `app::RobotTasks::uiTask` | `osPriorityNormal` | 512 | 按帧挂起 | 初始化并周期刷新裁判系统 UI（`mod::RefereeUiTask::instance().task()`） |
+
+各任务均内置基于 `bsp::Dwt::getTimelineMs()` 的超时检测，若单次执行耗时超过周期阈值，会通过 `bsp::log::error()` 输出告警。
+
+### 单双板与全局参数配置（`robot_def.hpp`）
+
+在 `application/robot_def.hpp` 中通过宏切换硬件拓扑（三选一，多选会触发 `#error`）：
+
+- `#define ONE_BOARD`：单板控制整车（应用间走 `mod::Topic<T>` 内存消息中心）
+- `#define CHASSIS_BOARD`：双板方案之底盘板（通过 `mod::CanComm` 与云台板通信）
+- `#define GIMBAL_BOARD`：双板方案之云台板（通过 `mod::CanComm` 与底盘板通信）
+
+同时可选择视觉通信链路（`VISION_USE_VCP` 或 `VISION_USE_UART`）。使用双板时，两块开发板挂载在同一条 CAN 总线上，配置其他 CAN 设备时务必注意**避免 ID 冲突**与**控制总线负载**。
+
+此外，机器人的物理标定参数均以 `inline constexpr` 定义在 `namespace app` 中（如 `kYawChassisAlignEcd`、`kPitchHorizonEcd`、`kWheelBase`、`kTrackWidth`、`kRadiusWheel`、`kReductionRatioWheel`、`kReductionRatioLoader`、`kNumPerCircle` 等），更换车体结构时必须同步修改。
 
 ## 封装总览
 
-Robot.c是整个机器人的抽象，其下有4个应用：robot_cmd，gimbal，chassis，shoot。此框架当前是针对步兵/英雄/哨兵设计的，其他机器人只需要根据各自的特殊机构进行修改即可。robot_cmd是整个机器人的核心应用，其负责接受遥控器/上位机发来的指令，并将指令转化为实际的运动控制目标，发送给其他三个应用。后者会根据robot_cmd发来的命令，设定电机和其他执行单元的参考值等。
+`app::Robot` 是整车的统一装配入口，其下包含 4 个平行单例应用（均禁用拷贝与移动，通过 `instance()` 获取唯一实例，提供 `init()` 和 `task()`）：
 
-为了进一步解耦应用之间的关系，app层并没有module和bsp之间的那种层级结构（或设计模式中所谓的**结构类型模式**，即robot_cmd包含其他三个模块），而采用了应用并列的**发布-订阅**机制，四个应用之间没有任何相互包含关系，他们之间的通信通过module层提供的`message_center`实现。每个应用会通过该模块向一些话题（事件）发布一些消息，同时从一些话题订阅消息。如robot_cmd应用会发布其他三个模块的控制信息，同时订阅其他三个模块的反馈信息。其他三个模块会订阅robot_cmd发布的控制信息，同时发布反馈给robot_cmd的信息，他们不需要知道彼此的存在，只是从`message_center`处获取其他应用发布的消息或向自己发布的话题推送消息。
+- `app::RobotCmd`：整车控制中枢，汇总遥控器（`mod::RemoteControl`）、键鼠、视觉上位机（`mod::MasterProcess`）及各应用反馈，解析出具体控制指令并统一处理急停逻辑。
+- `app::Chassis`：底盘运动控制，接收控制指令完成坐标旋转、麦轮运动学解算及功率限制（`mod::PowerMotor`）。
+- `app::Gimbal`：云台控制，结合 `mod::Ins` 姿态数据与 `mod::DjiMotor` 实现 yaw / pitch 双轴串级闭环。
+- `app::Shoot`：发射机构控制，管理左右摩擦轮与拨盘电机（单发 / 三连发 / 连发 / 反转）及弹舱盖。
 
-application在初始化module的时候，初始化参数会包含部分bsp的内容，但仅仅是外设和引脚的选择以及id设置（用于通信的外设需要id设置）。实际上当前框架的app层和cubemx初始化部分耦合，在配置的时候就必须确定每个外设的作用和归属权，一旦cubemx完成设置app层必须按照对应参数设置引脚和并分配module的外设。后续考虑将cubemx和bsp耦合，去除顶层代码和底层的关系
-
-
+为彻底解耦应用间的依赖，4 个应用之间**不存在任何相互包含关系**，统一通过 `modules/message_center/message_center.hpp` 提供的类型安全模板 `mod::Topic<T>` 进行发布-订阅通信（零动态内存分配）。
 
 ## 整车程序流程
 
 ```mermaid
 graph TD
-main调用RobotInit进行初始化 --> RobotInit调用基础bsp初始化以及各个app的初始化 --> 各个app进行消息订阅初始化和自有模块的初始化 --> 启动实时系统 --> 各任务开始运行
-
+    A["main() 调用 RobotInit()"] --> B["app::Robot::init() 关闭中断并调用 bsp::init()"]
+    B --> C["各 app 单例执行 init(): 注册外设/电机与 Topic 发布订阅"]
+    C --> D["app::RobotTasks::init() 创建 5 个 FreeRTOS 任务并开启中断"]
+    D --> E["osKernelStart() 启动调度器，各任务按周期运行"]
 ```
 
-任务开始之后，每个app之间的交互关系如下：
+调度器启动后，`robottask` 中各应用间的交互流程如下：
 
 ```mermaid
-graph TD
-robot_cmd获取遥控器/上位机指令以及各个应用发布的回传信息 --> 将指令转化为具体的控制信息 --> 发布指令到对应话题
+graph LR
+    CMD["app::RobotCmd"] -- "Topic<ChassisCtrlCmd> / CanComm" --> CH["app::Chassis"]
+    CMD -- "Topic<GimbalCtrlCmd>" --> GM["app::Gimbal"]
+    CMD -- "Topic<ShootCtrlCmd>" --> SH["app::Shoot"]
+    CH -- "Topic<ChassisUploadData> / CanComm" --> CMD
+    GM -- "Topic<GimbalUploadData>" --> CMD
+    SH -- "Topic<ShootUploadData>" --> CMD
 ```
 
-gimbal/chassis/shoot则根据订阅的robot_cmd发布的消息，将具体的控制信息根据当前模式转化为执行单元的目标值，通过自己拥有的模块完成这些指令，然后把回传的信息发布到对应话题。
-
-每个应用的具体流程和实现，参见它们各自的说明文档。
+各应用的具体实现细节，请参见其子目录下的独立说明文档：
+- [robot_cmd.md](cmd/robot_cmd.md)
+- [chassis.md](chassis/chassis.md)
+- [gimbal.md](gimbal/gimbal.md)
+- [shoot.md](shoot/shoot.md)
 
 ## 开发要点
 
-各个应用之间务必通过`message_center`以发布-订阅的方式进行消息交换，不要出现包含关系，这可以大大减小耦合度并提高合作开发的效率。
+1. 应用之间务必通过 `mod::Topic<T>`（单板）或 `mod::CanComm`（双板）交换数据，**禁止互相 include 头文件或使用全局变量**。
+2. 所有应用与模块均遵循**零堆分配（Zero-Malloc）**原则，电机、传感器、订阅/发布者应作为应用类的成员变量或静态对象初始化。
+3. 编写新应用或适配新兵种时，可参考 [APP层应用编写指引.md](APP层应用编写指引.md)。

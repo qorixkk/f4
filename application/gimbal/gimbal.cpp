@@ -1,6 +1,9 @@
 /**
  * @file gimbal.cpp
- * @brief 云台应用实现
+ * @brief 云台应用实现（Yaw/Pitch 双轴 GM6020 串级姿态控制与 IMU 反馈闭环）
+ *
+ * 负责初始化板载 IMU 与 Yaw/Pitch 轴 GM6020 电机的位置-速度串级 PID，
+ * 周期任务中响应零力/陀螺仪/自由模式切换，下发目标姿态角并回传 IMU 姿态与 Yaw 编码器单圈角。
  */
 
 #include "gimbal.hpp"
@@ -9,12 +12,18 @@
 
 namespace app {
 
+/**
+ * @brief 获取云台应用全局单例引用
+ */
 Gimbal &Gimbal::instance() noexcept
 {
     static Gimbal inst;
     return inst;
 }
 
+/**
+ * @brief 初始化云台 IMU、Yaw/Pitch 轴 GM6020 电机串级控制器及消息发布订阅句柄
+ */
 void Gimbal::init()
 {
     gimbal_imu_data_ = &mod::Ins::instance().init(); // IMU 先初始化，获取姿态数据指针赋给 yaw/pitch 电机的其他数据来源
@@ -100,6 +109,9 @@ void Gimbal::init()
     gimbal_sub_ = mod::Topic<GimbalCtrlCmd>::instance().createSubscriber();
 }
 
+/**
+ * @brief 云台周期控制任务：拉取控制指令、按工作模式切换电机使能/反馈源并发布姿态反馈
+ */
 void Gimbal::task()
 {
     // 获取云台控制数据

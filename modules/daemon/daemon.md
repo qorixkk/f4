@@ -1,35 +1,96 @@
-﻿# daemon
+# Daemon（离线守护模块）
 
+`modules/daemon/daemon.hpp` / `daemon.cpp` 用于监测各模块与应用的在线/离线状态（类似官方代码中的 `detect_task`），定义在 `namespace mod` 下的 `mod::Daemon` 类中。
 
-用于监测模块和应用运行情况的module(和官方代码中的deteck task作用相同)
+## 核心接口
 
-## 使用范例
+- **头文件**：`#include "daemon.hpp"`
+- **最大守护实例数**：`mod::Daemon::kMaxCount`（`64`）
+- **回调类型**：`using OfflineCallback = void (*)(void *);`
 
-要使用该module，则包含`daemon.h`的头文件，并在使用daemon的文件中保留一个daemon的指针。
+```cpp
+namespace mod {
 
-初始化的时候，要传入以下参数：
+class Daemon {
+public:
+    static constexpr std::size_t kMaxCount = 64;
+    using OfflineCallback = void (*)(void *);
 
-```c
-typedef struct
-{
-    uint16_t reload_count;     // 实际上这是app唯一需要设置的值?
-    offline_callback callback; // 异常处理函数,当模块发生异常时会被调用
-    void *owner_id;            // id取拥有daemon的实例的地址,如DJIMotorInstance*,cast成void*类型
-} Daemon_Init_Config_s;
+    struct Config {
+        uint16_t reload_count = 100;       // 喂狗重载值
+        uint16_t init_count   = 0;         // 初始计数值（为 0 表示上电默认离线，直到首次喂狗）
+        OfflineCallback callback = nullptr; // 离线回调函数，无需处理可置 nullptr
+        void *owner           = nullptr;   // 拥有者指针（如 this），用于在静态回调中区分实例
+    };
+
+    bool init(const Config &config);
+    static Daemon *registerInstance(const Config &config);
+
+    void reload() noexcept;
+    bool isOnline() const noexcept;
+    void *owner() const noexcept;
+
+    static void task();
+};
+
+} // namespace mod
 ```
 
-`reload_count`是”喂狗“时的重载值，一般根据你希望的离线容许时间和模块接收数据/访问数据的频率确定。daemonTask递减计数器的频率是100hz(在HAL_N_Middlewares/Src/freertos.c中查看任务),你可以据此以及模块收到数据/操作的频率设置reload_count。
+### 参数说明
 
-`daemon_task()`会在实时系统中以1kHz的频率运行，每次运行该任务，都会将所有daemon实例当前的count进行自减操作，当count减为零，则说明模块已经很久没有上线（处于deactivated状态，即没有收到数据，也没有进行其他读写操作）。
+- `reload_count`：每次调用 `reload()`（“喂狗”）时写入内部计数器的重载值，应结合 RTOS 守护任务 `mod::Daemon::task()` 的调用频率（参见 `freertos.c` 中守护任务周期，通常为 100 Hz 或 1 kHz）以及目标模块的数据更新频率合理设定。
+- `init_count`：上电初始计数值，默认为 `0`（未收到数据时判定为离线）；若希望上电后延迟一段时间再触发离线报警，可设为大于 0 的值。
+- `callback`：当计数器递减至 `0` 时触发的离线异常处理回调（如重新初始化外设、触发报警、清零控制量等）。
+- `owner`：拥有该 `Daemon` 的模块实例地址（parent pointer 模式），使多个同类实例可以共享同一个静态回调函数并通过 `static_cast<YourClass*>(owner)` 访问各自状态。
 
-`offline_callback`是模块离线的回调函数，即当包含daemon的模块发生离线情况时，该函数会被调用以应对离线情况，如重启模块，重新初始化等。如果没有则传入`NULL`即可。
+## 使用范例（C++20）
 
-`owner_id`即模块取自身地址并通过强制类型转换化为`void*`类型，用于拥有多个实例的模块在`offline_callback`中区分自身。如多个电机都使用一个相同的`offline_callback`，那么在调用回调函数的时候就可以通过该指针来访问某个特定的电机。
+### 方式一：作为类成员零分配初始化（推荐）
 
-> 这种方法也称作“parent pointer”，即**保存拥有指向自身的指针对象的地址**。这样就可以在特定的情况下通过自身来访问自己的父对象。
+```cpp
+#include "daemon.hpp"
 
+class MySensor {
+public:
+    void init() {
+        mod::Daemon::Config cfg{
+            .reload_count = 100,
+            .init_count   = 0,
+            .callback     = &MySensor::onOffline,
+            .owner        = this,
+        };
+        daemon_.init(cfg);
+    }
 
+    void onDataReceived() {
+        daemon_.reload(); // 收到数据时喂狗
+    }
 
-## 具体实现
+    bool isOnline() const noexcept {
+        return daemon_.isOnline();
+    }
 
-即`DaemonTask()`，在操作系统中以1kHz运行。注释详细，请参见`daemon.c`。
+private:
+    static void onOffline(void *owner) {
+        auto *self = static_cast<MySensor *>(owner);
+        // 执行离线恢复或报警逻辑
+        (void)self;
+    }
+
+    mod::Daemon daemon_{};
+};
+```
+
+### 方式二：从静态池注册
+
+```cpp
+mod::Daemon *d = mod::Daemon::registerInstance({
+    .reload_count = 50,
+    .callback     = nullptr,
+    .owner        = nullptr,
+});
+```
+
+## 周期调度
+
+在 RTOS 守护任务中周期性调用 `mod::Daemon::task()`，该函数会遍历所有已注册的 `Daemon` 实例，递减其内部计数器，并在计数归零时调用对应的 `callback(owner)`。具体实现见 `daemon.cpp`。

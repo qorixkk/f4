@@ -1,3 +1,7 @@
+/**
+ * @file referee_UI.cpp
+ * @brief RoboMaster 裁判系统客户端自定义 UI 图形/字符构帧与发送实现
+ */
 #include "referee_UI.hpp"
 #include "crc_ref.hpp"
 
@@ -7,6 +11,9 @@
 
 namespace mod {
 
+/**
+ * @brief 按裁判系统协议将最多 3 字符的图形名逆序写入 graphic_name 字段
+ */
 void RefereeUi::assignGraphName(uint8_t dst[3], const char src[3]) noexcept {
     dst[0] = 0;
     dst[1] = 0;
@@ -19,6 +26,9 @@ void RefereeUi::assignGraphName(uint8_t dst[3], const char src[3]) noexcept {
     }
 }
 
+/**
+ * @brief 填充直线图形描述结构体
+ */
 void RefereeUi::drawLine(GraphData &graph, const char name[3], UiGraphOperate operate, uint32_t layer,
                          UiGraphColor color, uint32_t width, uint32_t start_x, uint32_t start_y,
                          uint32_t end_x, uint32_t end_y) noexcept {
@@ -37,6 +47,9 @@ void RefereeUi::drawLine(GraphData &graph, const char name[3], UiGraphOperate op
     graph.end_y        = end_y;
 }
 
+/**
+ * @brief 填充矩形图形描述结构体
+ */
 void RefereeUi::drawRectangle(GraphData &graph, const char name[3], UiGraphOperate operate, uint32_t layer,
                               UiGraphColor color, uint32_t width, uint32_t start_x, uint32_t start_y,
                               uint32_t end_x, uint32_t end_y) noexcept {
@@ -55,6 +68,9 @@ void RefereeUi::drawRectangle(GraphData &graph, const char name[3], UiGraphOpera
     graph.end_y        = end_y;
 }
 
+/**
+ * @brief 填充圆形图形描述结构体
+ */
 void RefereeUi::drawCircle(GraphData &graph, const char name[3], UiGraphOperate operate, uint32_t layer,
                            UiGraphColor color, uint32_t width, uint32_t start_x, uint32_t start_y,
                            uint32_t radius) noexcept {
@@ -73,6 +89,9 @@ void RefereeUi::drawCircle(GraphData &graph, const char name[3], UiGraphOperate 
     graph.end_y        = 0;
 }
 
+/**
+ * @brief 填充椭圆图形描述结构体（end_x/end_y 对应 X/Y 半轴长度）
+ */
 void RefereeUi::drawOval(GraphData &graph, const char name[3], UiGraphOperate operate, uint32_t layer,
                          UiGraphColor color, uint32_t width, uint32_t start_x, uint32_t start_y,
                          uint32_t end_x, uint32_t end_y) noexcept {
@@ -91,6 +110,9 @@ void RefereeUi::drawOval(GraphData &graph, const char name[3], UiGraphOperate op
     graph.end_y        = end_y;
 }
 
+/**
+ * @brief 填充圆弧图形描述结构体
+ */
 void RefereeUi::drawArc(GraphData &graph, const char name[3], UiGraphOperate operate, uint32_t layer,
                         UiGraphColor color, uint32_t start_angle, uint32_t end_angle, uint32_t width,
                         uint32_t start_x, uint32_t start_y, uint32_t end_x, uint32_t end_y) noexcept {
@@ -109,6 +131,9 @@ void RefereeUi::drawArc(GraphData &graph, const char name[3], UiGraphOperate ope
     graph.end_y        = end_y;
 }
 
+/**
+ * @brief 填充浮点数显示图形结构体（scaled_value 为实际值乘以 1000 后的 32 位有符号整数）
+ */
 void RefereeUi::drawFloat(GraphData &graph, const char name[3], UiGraphOperate operate, uint32_t layer,
                           UiGraphColor color, uint32_t size, uint32_t digit, uint32_t width,
                           uint32_t start_x, uint32_t start_y, int32_t scaled_value) noexcept {
@@ -122,11 +147,15 @@ void RefereeUi::drawFloat(GraphData &graph, const char name[3], UiGraphOperate o
     graph.start_y      = start_y;
     graph.start_angle  = size;
     graph.end_angle    = digit;
+    // 协议将 32 位定点数拆分打包进 radius(10b) / end_x(11b) / end_y(11b) 位域
     graph.radius       = static_cast<uint32_t>(scaled_value) & 0x3FFu;
     graph.end_x        = (static_cast<uint32_t>(scaled_value) >> 10) & 0x7FFu;
     graph.end_y        = (static_cast<uint32_t>(scaled_value) >> 21) & 0x7FFu;
 }
 
+/**
+ * @brief 填充整数显示图形结构体
+ */
 void RefereeUi::drawInt(GraphData &graph, const char name[3], UiGraphOperate operate, uint32_t layer,
                         UiGraphColor color, uint32_t size, uint32_t width, uint32_t start_x,
                         uint32_t start_y, int32_t value) noexcept {
@@ -140,11 +169,15 @@ void RefereeUi::drawInt(GraphData &graph, const char name[3], UiGraphOperate ope
     graph.width        = width;
     graph.start_x      = start_x;
     graph.start_y      = start_y;
+    // 将 32 位整数拆分打包进 radius(10b) / end_x(11b) / end_y(11b) 位域
     graph.radius       = static_cast<uint32_t>(value) & 0x3FFu;
     graph.end_x        = (static_cast<uint32_t>(value) >> 10) & 0x7FFu;
     graph.end_y        = (static_cast<uint32_t>(value) >> 21) & 0x7FFu;
 }
 
+/**
+ * @brief 填充格式化字符串 UI 结构体（最多 30 字节字符载荷）
+ */
 void RefereeUi::drawChar(StringData &graph, const char name[3], UiGraphOperate operate, uint32_t layer,
                          UiGraphColor color, uint32_t size, uint32_t width, uint32_t start_x,
                          uint32_t start_y, const char *fmt, ...) noexcept {
@@ -168,10 +201,14 @@ void RefereeUi::drawChar(StringData &graph, const char name[3], UiGraphOperate o
         std::vsnprintf(reinterpret_cast<char *>(graph.show_data), sizeof(graph.show_data), fmt, ap);
         va_end(ap);
     }
+    // 字符型 UI 使用 end_angle 字段表示实际字符串长度
     graph.graph_control.end_angle = static_cast<uint32_t>(
         std::strlen(reinterpret_cast<const char *>(graph.show_data)));
 }
 
+/**
+ * @brief 组帧并发送删除指定图层或全部图层的 UI 交互指令
+ */
 void RefereeUi::deleteLayer(const RefereeId &id, UiDeleteOperate operate, uint8_t layer) {
     if (referee_ == nullptr) {
         return;
@@ -184,6 +221,7 @@ void RefereeUi::deleteLayer(const RefereeId &id, UiDeleteOperate operate, uint8_
     constexpr uint16_t kDataLen =
         static_cast<uint16_t>(InteractiveDataLength::Head) + static_cast<uint16_t>(InteractiveDataLength::UiDel);
 
+    // 构造裁判系统学生交互帧：[5B 帧头+CRC8][2B CmdID][6B 子内容头][载荷][2B CRC16]
     UiDeleteFrame frame{};
     frame.frame_header.sof         = kRefereeSof;
     frame.frame_header.data_length = kDataLen;
@@ -207,11 +245,15 @@ void RefereeUi::deleteLayer(const RefereeId &id, UiDeleteOperate operate, uint8_
     ++seq_;
 }
 
+/**
+ * @brief 批量打包并发送 1/2/5/7 个图形对象至操作手客户端
+ */
 void RefereeUi::refreshGraphs(const RefereeId &id, const GraphData *graphs, std::size_t count) {
     if (referee_ == nullptr || graphs == nullptr) {
         return;
     }
 
+    // 裁判系统协议仅支持单包 1、2、5、7 个图形的子内容 ID
     InteractiveDataId draw_id{};
     switch (count) {
     case 1:
@@ -250,6 +292,7 @@ void RefereeUi::refreshGraphs(const RefereeId &id, const GraphData *graphs, std:
     header.data_head.receiver_id    = id.client_id;
     header.data_head.sender_id      = id.robot_id;
 
+    // 拼接帧前缀与各个图形数据块，并在帧尾追加整帧 CRC16
     constexpr uint16_t kPrefixLen = static_cast<uint16_t>(kHeaderLen + kCmdIdLen + kHeadLen);
     std::memcpy(tx_buffer_.data(), &header, kPrefixLen);
 
@@ -262,6 +305,9 @@ void RefereeUi::refreshGraphs(const RefereeId &id, const GraphData *graphs, std:
     ++seq_;
 }
 
+/**
+ * @brief 打包并发送单个字符串图形对象至操作手客户端
+ */
 void RefereeUi::refreshChar(const RefereeId &id, const StringData &string_data) {
     if (referee_ == nullptr) {
         return;

@@ -1,3 +1,11 @@
+/**
+ * @file servo_motor.cpp
+ * @brief 舵机驱动实现（支持串口总线舵机与 PWM 舵机两种接口）
+ *
+ * 封装静态对象池注册、角度下发（总线协议 DMA 发送 / PWM 占空比设置）、
+ * 总线舵机角度回读请求、卸载指令以及串口反馈帧解码回调。
+ */
+
 #include "servo_motor.hpp"
 #include "bsp_log.h"
 
@@ -13,6 +21,9 @@ std::size_t s_servo_pool_used = 0;
 std::array<ServoMotor *, ServoMotor::kMaxCount> ServoMotor::s_instances_{};
 std::size_t ServoMotor::s_count_ = 0;
 
+/**
+ * @brief 初始化舵机实例，根据舵机类型配置 USART 总线或定时器 PWM 外设
+ */
 bool ServoMotor::init(const Config &config)
 {
     if (initialized_ || s_count_ >= kMaxCount)
@@ -57,6 +68,9 @@ bool ServoMotor::init(const Config &config)
     return true;
 }
 
+/**
+ * @brief 从静态对象池分配并注册一个舵机实例
+ */
 ServoMotor *ServoMotor::registerInstance(const Config &config)
 {
     if (s_servo_pool_used >= kMaxCount)
@@ -74,6 +88,9 @@ ServoMotor *ServoMotor::registerInstance(const Config &config)
     return instance;
 }
 
+/**
+ * @brief 设置舵机目标角度（总线舵机填充小端 16 位角度并通过 DMA 发送；PWM 舵机更新占空比）
+ */
 void ServoMotor::setAngle(float angle)
 {
     if (!initialized_)
@@ -87,6 +104,7 @@ void ServoMotor::setAngle(float angle)
     {
         angle_ = angle;
         const auto raw        = static_cast<uint16_t>(angle);
+        // 写入角度指令帧字节 [8..9]（小端序）
         angle_write_frame_[8] = static_cast<uint8_t>(raw & 0xFFU);
         angle_write_frame_[9] = static_cast<uint8_t>((raw >> 8) & 0xFFU);
         usart_.send(angle_write_frame_.data(),
@@ -103,6 +121,9 @@ void ServoMotor::setAngle(float angle)
     }
 }
 
+/**
+ * @brief 向串口总线舵机发送当前位置读取请求帧
+ */
 void ServoMotor::requestAngleRead()
 {
     if (!initialized_ || servo_type_ != ServoType::Bus)
@@ -114,6 +135,9 @@ void ServoMotor::requestAngleRead()
                 bsp::UsartDevice::TransferMode::Dma);
 }
 
+/**
+ * @brief 向串口总线舵机发送卸载（失能）指令帧
+ */
 void ServoMotor::unload()
 {
     if (!initialized_ || servo_type_ != ServoType::Bus)
@@ -125,6 +149,9 @@ void ServoMotor::unload()
                 bsp::UsartDevice::TransferMode::Dma);
 }
 
+/**
+ * @brief USART 接收回调：校验帧头与位置回读命令字后解析小端 16 位当前角度
+ */
 void ServoMotor::decodeCallback(bsp::UsartDevice *device)
 {
     if (device == nullptr)

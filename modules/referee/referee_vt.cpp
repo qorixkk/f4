@@ -1,3 +1,7 @@
+/**
+ * @file referee_vt.cpp
+ * @brief 裁判系统图传链路（VT）串口通信模块实现，负责自定义控制器/自定义客户端帧解析与发送
+ */
 #include "referee_vt.hpp"
 #include "bsp_log.h"
 #include "cmsis_os.h"
@@ -7,11 +11,17 @@
 
 namespace mod {
 
+/**
+ * @brief 获取全局唯一 RefereeVt 单例引用
+ */
 RefereeVt &RefereeVt::instance() noexcept {
     static RefereeVt s_instance;
     return s_instance;
 }
 
+/**
+ * @brief 逐帧解析图传链路接收缓冲区中的连续裁判系统协议包（校验 SOF、CRC8 与 CRC16）
+ */
 void RefereeVt::parseBuffer(const uint8_t *buff, uint16_t total_len) noexcept {
     if (buff == nullptr) {
         return;
@@ -22,6 +32,7 @@ void RefereeVt::parseBuffer(const uint8_t *buff, uint16_t total_len) noexcept {
     constexpr uint16_t kTailLen   = static_cast<uint16_t>(JudgeFrameLength::Tail);
     constexpr uint16_t kDataOff   = static_cast<uint16_t>(JudgeFrameOffset::Data);
 
+    // 循环扫描粘包缓冲，按帧长步进解包
     uint16_t offset = 0;
     while (offset + kHeaderLen <= total_len) {
         const uint8_t *frame = buff + offset;
@@ -31,6 +42,7 @@ void RefereeVt::parseBuffer(const uint8_t *buff, uint16_t total_len) noexcept {
 
         std::memcpy(&info_.frame_header, frame, kHeaderLen);
 
+        // 校验 5 字节帧头 CRC8
         if (!RefereeCrc::verifyCrc8(frame, kHeaderLen)) {
             break;
         }
@@ -40,6 +52,7 @@ void RefereeVt::parseBuffer(const uint8_t *buff, uint16_t total_len) noexcept {
             break;
         }
 
+        // 校验整帧 CRC16 通过后按命令 ID 分发至对应结构体
         if (RefereeCrc::verifyCrc16(frame, frame_len)) {
             info_.cmd_id = static_cast<uint16_t>((static_cast<uint16_t>(frame[6]) << 8) | frame[5]);
             const uint8_t *payload = frame + kDataOff;
@@ -60,6 +73,9 @@ void RefereeVt::parseBuffer(const uint8_t *buff, uint16_t total_len) noexcept {
     }
 }
 
+/**
+ * @brief 图传串口接收实例处理函数：喂狗并解析接收缓冲区
+ */
 void RefereeVt::onRx(bsp::UsartDevice *dev) noexcept {
     daemon_.reload();
     if (dev != nullptr) {
@@ -67,23 +83,35 @@ void RefereeVt::onRx(bsp::UsartDevice *dev) noexcept {
     }
 }
 
+/**
+ * @brief 图传链路离线恢复处理：重启串口接收 DMA 并记录告警日志
+ */
 void RefereeVt::onLost() noexcept {
     usart_.serviceInit();
     bsp::log::warning("[ref_vt] lost referee vt data");
 }
 
+/**
+ * @brief 串口接收静态回调跳板，转发给对应 RefereeVt 实例
+ */
 void RefereeVt::rxTrampoline(bsp::UsartDevice *dev) {
     if (dev != nullptr && dev->owner() != nullptr) {
         static_cast<RefereeVt *>(dev->owner())->onRx(dev);
     }
 }
 
+/**
+ * @brief 离线守护静态回调跳板，转发给对应 RefereeVt 实例
+ */
 void RefereeVt::lostTrampoline(void *owner) {
     if (owner != nullptr) {
         static_cast<RefereeVt *>(owner)->onLost();
     }
 }
 
+/**
+ * @brief 初始化图传链路串口设备与离线守护模块
+ */
 bool RefereeVt::init(UART_HandleTypeDef *vt_usart_handle) {
     if (vt_usart_handle == nullptr || initialized_) {
         return false;
@@ -112,6 +140,9 @@ bool RefereeVt::init(UART_HandleTypeDef *vt_usart_handle) {
     return true;
 }
 
+/**
+ * @brief 通过图传链路向自定义客户端发送数据（按协议限频延时 20ms）
+ */
 void RefereeVt::sendSelfClient(const uint8_t *data, uint16_t tx_len) const {
     if (!initialized_ || data == nullptr || tx_len == 0) {
         return;
@@ -120,6 +151,9 @@ void RefereeVt::sendSelfClient(const uint8_t *data, uint16_t tx_len) const {
     osDelay(20);
 }
 
+/**
+ * @brief 通过图传链路向自定义控制器发送数据（按协议 10Hz 限频延时 100ms）
+ */
 void RefereeVt::sendCustom(const uint8_t *data, uint16_t tx_len) const {
     if (!initialized_ || data == nullptr || tx_len == 0) {
         return;
@@ -128,6 +162,9 @@ void RefereeVt::sendCustom(const uint8_t *data, uint16_t tx_len) const {
     osDelay(100);
 }
 
+/**
+ * @brief 查询图传链路是否已初始化且处于在线状态
+ */
 bool RefereeVt::isOnline() const noexcept {
     return initialized_ && daemon_.isOnline();
 }

@@ -1,69 +1,125 @@
-﻿# APP层应用编写指引
+# APP层应用编写指引
 
+本指引面向需要在 `application/` 目录下新增应用（如抬升机构、机械臂、舵轮/平衡底盘）或适配新兵种的开发者，所有示例均基于框架当前的 **C++20 面向对象 + 零堆分配** 规范。
 
-## 通信机制
+## 通信机制（`mod::Topic<T>`）
 
-**应用之间不应该有任何包含关系，它们必须是平行工作的。**而这通过pub-sub的机制实现。module层提供了`message_center`模块，支持发布订阅者的消息订阅机制。以传统的框架为例，负责整车控制的应用和其他应用（或任务）是从属的树状结构，或不同的任务和应用之间通过全局变量传递消息（**请不要使用全局变量！**），而此框架下的不同应用是并行的关系。
+**应用之间不应该有任何包含关系，它们必须是平行工作的。** 框架通过 `modules/message_center/message_center.hpp` 提供的 `mod::Topic<T, Tag = void>` 模板实现类型安全、零堆分配的发布-订阅机制（**请勿使用全局变量跨应用传递数据！**）。
 
-如果一个应用希望获取另一个应用的数据，那么他应该**订阅**由此此应用发布的话题。一个应用要把自己希望共享的数据，注册到消息中心，即**发布**。为了区别不同的消息来源（你希望订阅谁的消息？哪一个消息？），可以通过**话题名**进行订阅。也就是说，消息中心作为第三方，管理所有的消息发布者和订阅者，它像报刊亭一样对消息进行中转，使得不同的应用之间不需要包含彼此，更不用全局变量也能共享消息。
+- `mod::Topic<T>::instance()` 为每种消息类型 `T` 提供全局唯一的静态话题通道（若同一结构体需要多个独立话题，可通过第二个模板参数 `Tag` 区分）。
+- 发布者通过 `createPublisher()` 获取 `mod::Topic<T>::Publisher` 值对象，调用 `publish(msg)` 广播最新消息。
+- 订阅者通过 `createSubscriber()` 获取 `mod::Topic<T>::Subscriber *`（最多 `kMaxSubscribers = 8` 个订阅者，由 `Topic` 内部 `std::array` 静态托管），调用 `pop(out)` 读取最新一帧数据。
 
-> 更多关于发布-订阅的实现，请参考`modules/message_center`下的文档。
+```cpp
+// 在发布方（如 app::RobotCmd::init()）
+gimbal_cmd_pub_ = mod::Topic<GimbalCtrlCmd>::instance().createPublisher();
+// 发布数据
+gimbal_cmd_pub_.publish(gimbal_cmd_send_);
 
-
-## robot_def.h
-
-这是机器人的参数配置文件，必须要针对每个机器人进行修改。包括机器人的尺寸参数和性能参数等。你还需要在这里设定软硬件配置：云台板/底盘板/单板等。这里定义的宏会作为条件编译的决断。
-
-app层共用的状态变量和结构体等也应该定义在这里（例如用于应用之间通信的数据）。记得用于通信的变量要用:
-```c
-#pragma pack(1) 
-typedef struct
-{
-    // your struct 
-
-} your_struct;
-#pragma pack()
+// 在订阅方（如 app::Gimbal::init()）
+gimbal_sub_ = mod::Topic<GimbalCtrlCmd>::instance().createSubscriber();
+// 读取最新数据（若有更新返回 true）
+if (gimbal_sub_ != nullptr) {
+    gimbal_sub_->pop(gimbal_cmd_recv_);
+}
 ```
-包裹起来，取消字节对齐以防止出现访问8-bit地址而出现错误。
 
-如果你需要其他的通信数据类型或修改模块间通信数据的格式，直接在此处更改即可。
+> 更多细节请参考 [message_center.md](../modules/message_center/message_center.md)。
 
-## robot_cmd
+## `robot_def.hpp`
 
-机器人命令模块是对整个机器人的抽象，对于单板控制整车的情况，该应用应该包含接收控制指令的模块，例如遥控器、视觉通信模块。该模块会处理接收到的控制数据，并将其转化为**具体的、定量的**控制信息，发送给其他模块。同时，cmd应用会处理模块和应用离线的情况，出现紧急状况时停止所有执行机构的运行。
+`application/robot_def.hpp` 是整车的参数与接口契约文件，适配每台新机器人时都必须同步核对：
 
-如从遥控器获知当前右侧摇杆拨向上方，则将遥控器发来的数值转化为底盘前进的速度值，然后发送给其他应用。同时，robot_cmd还要从其他应用获取反馈信息，做出其他决策。可以将其视为整个机器人的**大脑**。
+1. **板型与通信宏**：`ONE_BOARD` / `CHASSIS_BOARD` / `GIMBAL_BOARD`（三选一）以及 `VISION_USE_VCP` / `VISION_USE_UART`。
+2. **机械与标定参数**：以 `inline constexpr` 定义在 `namespace app` 下（如 `kYawChassisAlignEcd`、`kPitchHorizonEcd`、`kWheelBase`、`kTrackWidth`、`kRadiusWheel`、`kReductionRatioWheel`、`kReductionRatioLoader`、`kNumPerCircle` 等）。
+3. **强类型模式枚举**：使用 `enum class ... : uint8_t`（如 `RobotStatus`、`ChassisMode`、`GimbalMode`、`ShootMode`、`FrictionMode`、`LidMode`、`LoaderMode`、`UiMode`）。
+4. **跨应用通信结构体**：用于 `mod::Topic<T>` 与 `mod::CanComm` 传输的数据结构（如 `ChassisCtrlCmd`、`ChassisUploadData`、`GimbalCtrlCmd`、`GimbalUploadData`、`ShootCtrlCmd`、`ShootUploadData`）均须使用 `#pragma pack(push, 1)` / `#pragma pack(pop)` 包裹，确保单字节对齐、便于双板 CAN 字节流直接收发：
 
-robot_cmd工作起来就像一个遥控数据的兼容层，不论数据的来源是视觉上位机/遥控器/键鼠/图传通信链路/ps手柄，最后都会被转化成真实参考输入提供给其他的app。它的任务是将其他来源的数据映射到控制输入上。
+```cpp
+namespace app {
 
+#pragma pack(push, 1)
+struct LiftCtrlCmd {
+    float target_height = 0.0f;
+    uint8_t enable = 0;
+};
 
+struct LiftUploadData {
+    float current_height = 0.0f;
+    uint8_t limit_switch = 0;
+};
+#pragma pack(pop)
 
-## gimbal
+} // namespace app
+```
 
-以步兵为例，云台应用应当包含两个电机，分别用于驱动yaw和pitch轴（除非你是一个三轴的云台），还有一个imu（开发板一般放在云台上）。gimbal模块会接收robot_cmd发来的控制信息（云台的角度、转速等），并通过电机提供的接口完成电机的参考值设定。gimbal还要把imu的数据反馈给cmd，用于和视觉的通信以及云台状态的判断。
+## 应用类标准写法
 
+每个应用放在 `application/<app_name>/` 下，遵循以下 C++20 单例模式（零堆分配、禁止拷贝与移动）：
 
+```cpp
+// application/lift/lift.hpp
+#pragma once
 
-## shoot
+#include "dji_motor.hpp"
+#include "message_center.hpp"
+#include "robot_def.hpp"
 
-还是以步兵为例，发射应用应当包括摩擦轮电机、拨盘电机和弹舱盖。根据cmd应用发来的控制信息，决定当前的发射模式（单发、双发、连发），弹舱盖的开合，以及射速（15？18？30？）等。
+namespace app {
 
+class Lift {
+public:
+    static Lift &instance() noexcept;
 
+    Lift(const Lift &)            = delete;
+    Lift &operator=(const Lift &) = delete;
+    Lift(Lift &&)                 = delete;
+    Lift &operator=(Lift &&)      = delete;
 
-##  chassis
+    void init();
+    void task();
 
-以步兵为例，底盘应该包括4个电机。根据cmd应用发来的控制信息，进行麦克纳姆轮的运动学解算，从而获知四个电机需要的设定值，然后调用电机提供的接口进行设定。chassis还要根据电机的反馈数据以及imu信息（如果有imu的话，即双板的情况，云台一个底盘一个），计算底盘的实际运动状态，反馈给robot_cmd应用。
+private:
+    Lift() = default;
 
+    mod::DjiMotor lift_motor_{};
+    mod::Topic<LiftUploadData>::Publisher lift_pub_{};
+    mod::Topic<LiftCtrlCmd>::Subscriber *lift_sub_ = nullptr;
+    LiftCtrlCmd cmd_recv_{};
+    LiftUploadData feed_data_{};
+};
 
+} // namespace app
+```
 
-## lift
+然后在 `application/robot.cpp` 的 `app::Robot::init()` 与 `app::Robot::task()` 中按条件编译接入 `Lift::instance().init()` 与 `Lift::instance().task()` 即可。
 
-以工程机器人为例，抬升机构应该包含用于抬升的执行单元（可能是气缸、电磁阀、电机、点推杆等），根据cmd发来的数据控制执行单元运行到特定的高度，并进行必要的反馈。
+## 四大核心应用职责
 
+### `app::RobotCmd`（`application/cmd/`）
 
+整车控制中枢（大脑）。汇总遥控器（`mod::RemoteControl`）、键鼠、视觉上位机（`mod::MasterProcess`）及各应用上传的反馈数据，将原始输入映射为**具体的、定量的**控制指令（速度、目标角度、发射模式等）并发布给其他应用。同时负责 `emergencyHandler()` 急停处理，在遥控器拨轮急停或关键模块掉线时切断所有执行机构输出。
 
-## 双板兼容
+### `app::Gimbal`（`application/gimbal/`）
 
-此框架对单开发板/双开发板/多开发板的情况都提供了支持（多板一般只在工程机器人上出现，需要自己在robot_cmd和robot_def增加相应的条件编译选项，robot.c中也不要忘记增加初始化和任务运行函数），目前通过条件编译实现了对单双板的切换。使用双板时，主控板在云台上，连接遥控器和上位机；副板在底盘上，负责底盘的运动控制和与裁判系统的通信。
+云台应用。包含 yaw / pitch 两个 `mod::DjiMotor`（GM6020）和板载 IMU 数据指针（来自 `mod::Ins::instance().init()`）。订阅 `GimbalCtrlCmd`，根据 `GimbalMode` 切换使能/反馈源并调用 `setRef()` 设定目标值；将 IMU 姿态与 yaw 单圈编码器角度封装为 `GimbalUploadData` 发布给 `RobotCmd`。
 
-当然，你可以为每台不同的机器人进行特化，因为本框架是针对步兵/英雄定制的。
+### `app::Shoot`（`application/shoot/`）
+
+发射机构应用。包含左右两个摩擦轮电机（M3508）、一个拨盘电机（M2006/M3508）及可选弹舱盖舵机（`mod::ServoMotor`）。拨盘初始化为 `CloseLoopType::SpeedLoop` 防止上电乱转；运行期根据 `ShootCtrlCmd` 切换 `LoaderMode`（停止 / 单发 / 三连发 / 连发 / 反转）、设定摩擦轮弹速与弹舱开合。对于双发射机构兵种，可将 `Shoot` 实例化为两份对象。
+
+### `app::Chassis`（`application/chassis/`）
+
+底盘应用。包含 4 个带功率限制模型的 `mod::PowerMotor`（M3508）、超级电容 `mod::SuperCap`、缓冲能量 PID `alg::Pid` 以及裁判系统 UI 任务 `mod::RefereeUiTask`。订阅 `ChassisCtrlCmd`（双板模式下通过 `mod::CanComm` 接收），完成云台系到底盘系的旋转变换、麦克纳姆轮运动学解算与功率限制，并回传 `ChassisUploadData`。
+
+### 扩展应用示例（如工程 `lift`）
+
+以工程机器人抬升机构为例，可在 `application/lift/` 下新增 `app::Lift`，封装气缸/电磁阀/电机/推杆等模块，在 `robot_def.hpp` 中定义 `LiftCtrlCmd` 与 `LiftUploadData`，通过 `mod::Topic` 与 `app::RobotCmd` 解耦交互。
+
+## 双板与多板兼容
+
+框架通过 `robot_def.hpp` 中的条件编译宏支持单板、双板及多板扩展：
+
+- **单板（`ONE_BOARD`）**：全部 4 个应用运行在同一块主控板上，互相通过 `mod::Topic<T>` 通信。
+- **双板（`GIMBAL_BOARD` + `CHASSIS_BOARD`）**：云台板运行 `RobotCmd`、`Gimbal`、`Shoot`，底盘板运行 `Chassis` 与裁判系统；`RobotCmd` 与 `Chassis` 之间自动切换为 `mod::CanComm` 跨板收发 `ChassisCtrlCmd` 与 `ChassisUploadData`。
+- **多板扩展**：可在 `robot_def.hpp` 新增板型宏，并在 `robot.cpp` 与 `robot_cmd.cpp` 中增加对应的条件编译分支与 `mod::CanComm` 通道。

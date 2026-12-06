@@ -40,6 +40,15 @@ constexpr float kRadToDeg = 57.295779513f;
 
 } // namespace
 
+/**
+ * @brief 初始化 6 维四元数 EKF（状态：[q0, q1, q2, q3, bgx, bgy]^T，量测：归一化重力向量）
+ * @param init_quaternion 初始姿态单位四元数 [w, x, y, z]
+ * @param process_noise1  四元数过程噪声强度 q1
+ * @param process_noise2  陀螺仪零偏随机游走过程噪声强度 q2
+ * @param measure_noise   加速度计量测噪声方差 r
+ * @param lambda          零偏协方差渐消因子（<= 1.0，防止零偏增益过早衰减）
+ * @param lpf             加速度计一阶低通滤波时间常数（s）
+ */
 void QuaternionEkf::init(const float init_quaternion[4],
                          float process_noise1,
                          float process_noise2,
@@ -72,6 +81,7 @@ void QuaternionEkf::init(const float init_quaternion[4],
         q_[i] = init_quaternion[i];
     }
 
+    /* 注册 EKF 扩展回调并跳过标准 KF 的增益与状态更新（改由 onXhatUpdate 带卡方检验执行） */
     kf_.setUserContext(this);
     kf_.setUserFunc0(&QuaternionEkf::onObserve);
     kf_.setUserFunc1(&QuaternionEkf::onFLinearizationPFading);
@@ -86,6 +96,16 @@ void QuaternionEkf::init(const float init_quaternion[4],
     std::memcpy(debug_p_, kInitP, sizeof(kInitP));
 }
 
+/**
+ * @brief 执行一拍 QEKF 姿态融合：陀螺仪去偏积分、加速度计低通与归一化、KF 更新及欧拉角展开
+ * @param gx 陀螺仪 X 轴角速度（rad/s）
+ * @param gy 陀螺仪 Y 轴角速度（rad/s）
+ * @param gz 陀螺仪 Z 轴角速度（rad/s）
+ * @param ax 加速度计 X 轴比力（m/s^2）
+ * @param ay 加速度计 Y 轴比力（m/s^2）
+ * @param az 加速度计 Z 轴比力（m/s^2）
+ * @param dt 本次采样时间间隔（s）
+ */
 void QuaternionEkf::update(float gx, float gy, float gz, float ax, float ay, float az, float dt)
 {
     dt_ = dt;
@@ -195,26 +215,41 @@ void QuaternionEkf::update(float gx, float gy, float gz, float ax, float ay, flo
     ++update_count_;
 }
 
+/**
+ * @brief 静态回调转发：同步 P/K/H 调试快照
+ */
 void QuaternionEkf::onObserve(KalmanFilter &kf, void *ctx)
 {
     static_cast<QuaternionEkf *>(ctx)->observe(kf);
 }
 
+/**
+ * @brief 静态回调转发：先验四元数归一化、F 矩阵线性化与渐消滤波
+ */
 void QuaternionEkf::onFLinearizationPFading(KalmanFilter &kf, void *ctx)
 {
     static_cast<QuaternionEkf *>(ctx)->fLinearizationPFading(kf);
 }
 
+/**
+ * @brief 静态回调转发：计算重力观测雅可比矩阵 H
+ */
 void QuaternionEkf::onSetH(KalmanFilter &kf, void *ctx)
 {
     static_cast<QuaternionEkf *>(ctx)->setH(kf);
 }
 
+/**
+ * @brief 静态回调转发：带卡方检验与自适应增益缩放的状态后验更新
+ */
 void QuaternionEkf::onXhatUpdate(KalmanFilter &kf, void *ctx)
 {
     static_cast<QuaternionEkf *>(ctx)->xhatUpdate(kf);
 }
 
+/**
+ * @brief 拷贝当前协方差 P、增益 K、观测矩阵 H 到调试镜像缓冲
+ */
 void QuaternionEkf::observe(KalmanFilter &kf)
 {
     std::memcpy(debug_p_, kf.pData(), sizeof(debug_p_));
@@ -222,6 +257,9 @@ void QuaternionEkf::observe(KalmanFilter &kf)
     std::memcpy(debug_h_, kf.hData(), sizeof(debug_h_));
 }
 
+/**
+ * @brief 预测后回调：归一化先验四元数、填充 F 关于陀螺零偏的雅可比子块并对零偏方差施加渐消因子
+ */
 void QuaternionEkf::fLinearizationPFading(KalmanFilter &kf)
 {
     float *xm = kf.xhatMinusData();
@@ -267,8 +305,12 @@ void QuaternionEkf::fLinearizationPFading(KalmanFilter &kf)
     }
 }
 
+/**
+ * @brief 构建 3×6 观测雅可比矩阵 H = dh(q)/dx（机体系预测重力向量对四元数的偏导）
+ */
 void QuaternionEkf::setH(KalmanFilter &kf)
 {
+    /* 2. 由先验四元数计算重力在机体系下的理论预测向量 h(x_minus) 及各轴与重力夹角余弦 */
     const float *xm = kf.xhatMinusData();
     const float double_q0 = 2.0f * xm[0];
     const float double_q1 = 2.0f * xm[1];
@@ -294,8 +336,12 @@ void QuaternionEkf::setH(KalmanFilter &kf)
     h_data[15] = double_q3;
 }
 
+/**
+ * @brief 自定义后验更新：计算新息协方差 S、卡方统计量、自适应增益缩放、零偏限幅与无偏航耦合更新
+ */
 void QuaternionEkf::xhatUpdate(KalmanFilter &kf)
 {
+    /* 1. 计算新息协方差 S = H * P_minus * H^T + R 及其逆矩阵 S^{-1} */
     kf.setMatStatus(static_cast<int8_t>(matTranspose(&kf.H(), &kf.HT())));
     kf.tempMatrix().numRows = kf.H().numRows;
     kf.tempMatrix().numCols = kf.Pminus().numCols;
@@ -308,6 +354,7 @@ void QuaternionEkf::xhatUpdate(KalmanFilter &kf)
     kf.setMatStatus(static_cast<int8_t>(matAdd(&kf.tempMatrix1(), &kf.R(), &kf.S())));
     kf.setMatStatus(static_cast<int8_t>(matInverse(&kf.S(), &kf.tempMatrix1())));
 
+    /* 2. 由先验四元数计算重力在机体系下的理论预测向量 h(x_minus) 及各轴与重力夹角余弦 */
     const float *xm = kf.xhatMinusData();
     const float q0 = xm[0];
     const float q1 = xm[1];
@@ -432,6 +479,9 @@ void QuaternionEkf::xhatUpdate(KalmanFilter &kf)
     kf.setMatStatus(static_cast<int8_t>(matAdd(&kf.xhatMinus(), &kf.tempVector(), &kf.xhat())));
 }
 
+/**
+ * @brief 快速平方根倒数（Quake III 魔数初值 + 1 次牛顿迭代，std::bit_cast 避免严格别名 UB）
+ */
 float QuaternionEkf::invSqrt(float x)
 {
     const float halfx = 0.5f * x;

@@ -11,6 +11,9 @@ namespace alg {
 
 namespace {
 
+/**
+ * @brief 分配并清零 count 个 T 类型元素的连续内存
+ */
 template <typename T>
 T *allocZeroed(size_t count)
 {
@@ -29,6 +32,12 @@ T *allocZeroed(size_t count)
 
 } // namespace
 
+/**
+ * @brief 初始化通用多维卡尔曼滤波器矩阵维度并分配全部状态/协方差/临时工作缓冲
+ * @param xhat_size 状态向量维度 n
+ * @param u_size    控制输入向量维度 m（无控制输入时为 0）
+ * @param z_size    量测向量维度 p
+ */
 void KalmanFilter::init(uint8_t xhat_size, uint8_t u_size, uint8_t z_size)
 {
     xhat_size_ = xhat_size;
@@ -124,6 +133,9 @@ void KalmanFilter::init(uint8_t xhat_size, uint8_t u_size, uint8_t z_size)
     skip_eq5_ = false;
 }
 
+/**
+ * @brief 采集本拍量测向量 z 与控制输入向量 u（若启用自动维数调整则同步裁剪 H/K/R）
+ */
 void KalmanFilter::measure()
 {
     if (use_auto_adjustment_)
@@ -142,6 +154,9 @@ void KalmanFilter::measure()
     }
 }
 
+/**
+ * @brief 方程 1：先验状态预测 xhat(k|k-1) = F * xhat(k-1|k-1) (+ B * u)
+ */
 void KalmanFilter::xhatMinusUpdate()
 {
     if (skip_eq1_)
@@ -165,6 +180,9 @@ void KalmanFilter::xhatMinusUpdate()
     }
 }
 
+/**
+ * @brief 方程 2：先验协方差预测 P(k|k-1) = F * P(k-1|k-1) * F^T + Q
+ */
 void KalmanFilter::pminusUpdate()
 {
     if (skip_eq2_)
@@ -180,6 +198,9 @@ void KalmanFilter::pminusUpdate()
     mat_status_ = static_cast<int8_t>(matAdd(&temp_matrix_, &q_, &pminus_));
 }
 
+/**
+ * @brief 方程 3：计算最优卡尔曼增益 K = P(k|k-1) * H^T * (H * P(k|k-1) * H^T + R)^{-1}
+ */
 void KalmanFilter::setK()
 {
     if (skip_eq3_)
@@ -204,6 +225,9 @@ void KalmanFilter::setK()
     mat_status_ = static_cast<int8_t>(matMultiply(&temp_matrix_, &temp_matrix1_, &k_));
 }
 
+/**
+ * @brief 方程 4：后验状态融合 xhat(k|k) = xhat(k|k-1) + K * (z - H * xhat(k|k-1))
+ */
 void KalmanFilter::xhatUpdate()
 {
     if (skip_eq4_)
@@ -223,6 +247,9 @@ void KalmanFilter::xhatUpdate()
     mat_status_ = static_cast<int8_t>(matAdd(&xhatminus_, &temp_vector_, &xhat_));
 }
 
+/**
+ * @brief 方程 5：后验协方差更新 P(k|k) = (I - K * H) * P(k|k-1)
+ */
 void KalmanFilter::pUpdate()
 {
     if (skip_eq5_)
@@ -239,6 +266,10 @@ void KalmanFilter::pUpdate()
     mat_status_ = static_cast<int8_t>(matSubtract(&pminus_, &temp_matrix1_, &p_));
 }
 
+/**
+ * @brief 执行完整一拍标准卡尔曼滤波流程（含 7 处用户钩子回调与对角最小方差钳位）
+ * @return 指向本拍后验状态数组 filtered_value_ 的指针
+ */
 float *KalmanFilter::update()
 {
     /* 0. 获取量测信息 */
@@ -312,6 +343,9 @@ float *KalmanFilter::update()
     return filtered_value_;
 }
 
+/**
+ * @brief 动态筛选非零有效量测分量，并按有效量测数压缩重建 z、H、HT、R、K 的运行维度
+ */
 void KalmanFilter::adjustHKR()
 {
     measurement_valid_num_ = 0;

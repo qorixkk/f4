@@ -11,13 +11,24 @@
 
 namespace alg {
 
+/**
+ * @brief 构造滑动窗口多项式滤波器（Savitzky-Golay 末端因果估计）并预计算卷积系数
+ * @param window_size      滑动窗口样本数（须大于 polynomial_order 且 <= kMaxWindowSize）
+ * @param d_t              固定采样周期（s，> 0）
+ * @param polynomial_order 拟合多项式阶数（0~3 阶）
+ */
 PolynomialFilter::PolynomialFilter(uint32_t window_size, float d_t, uint32_t polynomial_order)
 {
     (void)init(window_size, d_t, polynomial_order);
 }
 
+/**
+ * @brief 使用双精度离散正交多项式（Gram 多项式）预计算 0~3 阶导数的 FIR 卷积核
+ * @return 参数合法且全部系数未发生溢出/下溢返回 true
+ */
 bool PolynomialFilter::init(uint32_t window_size, float d_t, uint32_t polynomial_order)
 {
+    /* 窗口长度、多项式阶数及采样周期合法性校验 */
     if (polynomial_order > kMaxOrder ||
         window_size <= polynomial_order ||
         window_size > kMaxWindowSize ||
@@ -29,6 +40,7 @@ bool PolynomialFilter::init(uint32_t window_size, float d_t, uint32_t polynomial
     std::array<std::array<float, kMaxWindowSize>, kOrderCount> coefficient{};
     std::array<float, kOrderCount> coefficient_max{};
 
+    /* 预先在 double 下计算 1~3 阶离散正交多项式的归一化分母与正交化系数 */
     const double n = static_cast<double>(window_size);
     const double half = (n - 1.0) / 2.0;
     const double n_squared = n * n;
@@ -68,6 +80,7 @@ bool PolynomialFilter::init(uint32_t window_size, float d_t, uint32_t polynomial
             value[3] += 6.0 * basis;
         }
 
+        /* 将各阶导数系数乘以 fs^k 转换为物理时间量纲，并校验 float32 范围 */
         double scale = 1.0;
         for (uint32_t derivative = 0U; derivative <= polynomial_order; ++derivative)
         {
@@ -91,6 +104,7 @@ bool PolynomialFilter::init(uint32_t window_size, float d_t, uint32_t polynomial
         }
     }
 
+    /* 确认各阶卷积核均未下溢为全零 */
     for (uint32_t derivative = 0U; derivative <= polynomial_order; ++derivative)
     {
         if (coefficient_max[derivative] == 0.0f)
@@ -106,6 +120,9 @@ bool PolynomialFilter::init(uint32_t window_size, float d_t, uint32_t polynomial
     return true;
 }
 
+/**
+ * @brief 复位环形缓冲区计数与各阶导数输出
+ */
 void PolynomialFilter::reset(float value)
 {
     if (isInvalidFloat(value))
@@ -122,6 +139,9 @@ void PolynomialFilter::reset(float value)
     sample_count_ = 0U;
 }
 
+/**
+ * @brief 缓存当前有效样本（忽略 NaN/Inf）
+ */
 void PolynomialFilter::setNow(float now)
 {
     if (isInvalidFloat(now))
@@ -131,6 +151,12 @@ void PolynomialFilter::setNow(float now)
     now_ = now;
 }
 
+/**
+ * @brief 将当前样本写入环形缓冲区并计算 0~polynomial_order_ 阶拟合输出
+ *
+ * 窗口未填满前直接输出当前值且各阶导数为 0；填满后以当前值 now_ 为基准做差分卷积
+ * (input[i] - now_)，利用零阶权和为 1、高阶权和为 0 的性质消除大直流偏置下的舍入误差。
+ */
 void PolynomialFilter::calculate()
 {
     if (window_size_ == 0U || isInvalidFloat(now_))
@@ -138,6 +164,7 @@ void PolynomialFilter::calculate()
         return;
     }
 
+    /* 写入环形缓冲区并推进写指针（同时也是最老样本位置） */
     input_signal_[signal_flag_] = now_;
     ++signal_flag_;
     if (signal_flag_ == window_size_)
@@ -158,6 +185,7 @@ void PolynomialFilter::calculate()
         return;
     }
 
+    /* 按时间从旧到新分两段遍历环形缓冲区完成 FIR 卷积 */
     uint32_t coeff_idx = 0U;
     for (uint32_t i = signal_flag_; i < window_size_; ++i)
     {
@@ -179,6 +207,9 @@ void PolynomialFilter::calculate()
     }
 }
 
+/**
+ * @brief 写入样本并立即执行多项式滤波，返回 0 阶平滑值
+ */
 float PolynomialFilter::update(float now)
 {
     setNow(now);

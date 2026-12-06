@@ -10,6 +10,9 @@
 
 namespace alg {
 
+/**
+ * @brief 统一动态内存分配封装（RTOS 环境下走 pvPortMalloc，裸机/主机环境走 std::malloc）
+ */
 void *userMalloc(size_t size)
 {
 #ifdef _CMSIS_OS_H
@@ -19,6 +22,9 @@ void *userMalloc(size_t size)
 #endif
 }
 
+/**
+ * @brief 分配并清零指定字节数的内存块
+ */
 void *zmalloc(size_t size)
 {
     void *ptr = userMalloc(size);
@@ -29,6 +35,9 @@ void *zmalloc(size_t size)
     return ptr;
 }
 
+/**
+ * @brief 牛顿迭代法求单精度平方根（相对精度 0.1%，非正输入安全返回 0）
+ */
 float sqrt(float x)
 {
     if (x <= 0.0f)
@@ -36,6 +45,7 @@ float sqrt(float x)
         return 0.0f;
     }
 
+    /* 以 x/2 为初值，按 y_{k+1} = y_k - (y_k^2 - x)/(2*y_k) 迭代收敛 */
     float y = x * 0.5f;
     const float max_error = x * 0.001f;
     float delta = 0.0f;
@@ -49,6 +59,9 @@ float sqrt(float x)
     return y;
 }
 
+/**
+ * @brief 对称幅值限幅：将 num 钳位到 [-limit_val, +limit_val]
+ */
 float absLimit(float num, float limit_val)
 {
     if (num > limit_val)
@@ -62,11 +75,17 @@ float absLimit(float num, float limit_val)
     return num;
 }
 
+/**
+ * @brief 符号函数：value >= 0 返回 +1.0f，否则返回 -1.0f
+ */
 float sign(float value)
 {
     return (value >= 0.0f) ? 1.0f : -1.0f;
 }
 
+/**
+ * @brief 单精度浮点数死区滤除：落入开区间 (min_value, max_value) 内则置 0
+ */
 float floatDeadband(float value, float min_value, float max_value)
 {
     if (value < max_value && value > min_value)
@@ -76,6 +95,9 @@ float floatDeadband(float value, float min_value, float max_value)
     return value;
 }
 
+/**
+ * @brief 16 位有符号整数死区滤除：落入开区间 (min_value, max_value) 内则置 0
+ */
 int16_t int16Deadband(int16_t value, int16_t min_value, int16_t max_value)
 {
     if (value < max_value && value > min_value)
@@ -85,6 +107,9 @@ int16_t int16Deadband(int16_t value, int16_t min_value, int16_t max_value)
     return value;
 }
 
+/**
+ * @brief 单精度浮点数闭区间限幅 [min_value, max_value]
+ */
 float floatConstrain(float value, float min_value, float max_value)
 {
     if (value < min_value)
@@ -98,6 +123,9 @@ float floatConstrain(float value, float min_value, float max_value)
     return value;
 }
 
+/**
+ * @brief 16 位有符号整数闭区间限幅 [min_value, max_value]
+ */
 int16_t int16Constrain(int16_t value, int16_t min_value, int16_t max_value)
 {
     if (value < min_value)
@@ -111,6 +139,9 @@ int16_t int16Constrain(int16_t value, int16_t min_value, int16_t max_value)
     return value;
 }
 
+/**
+ * @brief 周期性循环限幅：将 input 按周期 (max_value - min_value) 折叠到 [min_value, max_value]
+ */
 float loopFloatConstrain(float input, float min_value, float max_value)
 {
     if (max_value < min_value)
@@ -141,11 +172,17 @@ float loopFloatConstrain(float input, float min_value, float max_value)
     return input;
 }
 
+/**
+ * @brief 将角度（度）循环折叠至标准主值区间 [-180, +180]
+ */
 float thetaFormat(float ang)
 {
     return loopFloatConstrain(ang, -180.0f, 180.0f);
 }
 
+/**
+ * @brief 正数向最近整数四舍五入（截断整数部分后按小数部分 > 0.5 进位）
+ */
 int floatRounding(float raw)
 {
     int integer = static_cast<int>(raw);
@@ -157,6 +194,9 @@ int floatRounding(float raw)
     return integer;
 }
 
+/**
+ * @brief 三维向量原地单位化并返回原指针
+ */
 float *norm3d(float *v)
 {
     const float len = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
@@ -166,11 +206,17 @@ float *norm3d(float *v)
     return v;
 }
 
+/**
+ * @brief 计算三维向量的欧几里得模长
+ */
 float normOf3d(const float *v)
 {
     return sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
 }
 
+/**
+ * @brief 计算三维向量叉积 res = v1 × v2
+ */
 void cross3d(const float *v1, const float *v2, float *res)
 {
     res[0] = v1[1] * v2[2] - v1[2] * v2[1];
@@ -178,11 +224,17 @@ void cross3d(const float *v1, const float *v2, float *res)
     res[2] = v1[0] * v2[1] - v1[1] * v2[0];
 }
 
+/**
+ * @brief 计算三维向量点积 v1 · v2
+ */
 float dot3d(const float *v1, const float *v2)
 {
     return v1[0] * v2[0] + v1[1] * v2[1] + v1[2] * v2[2];
 }
 
+/**
+ * @brief 定长滑动窗口算术均值滤波（将新样本移入队尾并返回全窗口均值）
+ */
 float averageFilter(float new_data, float *buf, uint8_t len)
 {
     if (buf == nullptr || len == 0)
@@ -201,6 +253,9 @@ float averageFilter(float new_data, float *buf, uint8_t len)
     return sum / static_cast<float>(len);
 }
 
+/**
+ * @brief 初始化矩阵描述符并为其分配清零后的 row × col 连续数据区
+ */
 void matInit(Mat *m, uint8_t row, uint8_t col)
 {
     m->numCols = col;

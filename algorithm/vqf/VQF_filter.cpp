@@ -24,6 +24,9 @@ constexpr float kDegToRad = kPi / 180.0f;
 inline float square(float x) { return x * x; }
 inline float maxVal(float a, float b) { return (a > b) ? a : b; }
 
+/**
+ * @brief 计算 n 维向量欧几里得范数
+ */
 Real vecNorm(const Real vec[], size_t n)
 {
     Real s = 0.0f;
@@ -34,6 +37,9 @@ Real vecNorm(const Real vec[], size_t n)
     return std::sqrt(s);
 }
 
+/**
+ * @brief 将 n 维向量原地单位化（模长小于机器精度时跳过，防止除零）
+ */
 void vecNormalize(Real vec[], size_t n)
 {
     const Real norm = vecNorm(vec, n);
@@ -47,6 +53,9 @@ void vecNormalize(Real vec[], size_t n)
     }
 }
 
+/**
+ * @brief 将 n 维向量逐分量限幅到 [min_val, max_val]
+ */
 void vecClip(Real vec[], size_t n, Real min_val, Real max_val)
 {
     for (size_t i = 0; i < n; ++i)
@@ -62,6 +71,9 @@ void vecClip(Real vec[], size_t n, Real min_val, Real max_val)
     }
 }
 
+/**
+ * @brief 四元数哈密顿乘法 out = q1 ⊗ q2（支持 out 与输入别名重叠）
+ */
 void quatMultiply(const Real q1[4], const Real q2[4], Real out[4])
 {
     const Real w = q1[0] * q2[0] - q1[1] * q2[1] - q1[2] * q2[2] - q1[3] * q2[3];
@@ -74,6 +86,9 @@ void quatMultiply(const Real q1[4], const Real q2[4], Real out[4])
     out[3] = z;
 }
 
+/**
+ * @brief 用单位四元数 q 旋转三维向量 v（out = q ⊗ [0, v] ⊗ q*）
+ */
 void quatRotate(const Real q[4], const Real v[3], Real out[3])
 {
     const Real x = (1.0f - 2.0f * q[2] * q[2] - 2.0f * q[3] * q[3]) * v[0] +
@@ -90,6 +105,9 @@ void quatRotate(const Real q[4], const Real v[3], Real out[3])
     out[2] = z;
 }
 
+/**
+ * @brief 按时间常数 tau 与采样周期 ts 生成双线性变换二阶巴特沃斯低通滤波器系数
+ */
 void filterCoeffs(Real tau, Real ts, Double out_b[3], Double out_a[2])
 {
     const Double fc = (kSqrt2 / (2.0 * static_cast<Double>(kPi))) / static_cast<Double>(tau);
@@ -104,12 +122,18 @@ void filterCoeffs(Real tau, Real ts, Double out_b[3], Double out_a[2])
     out_a[1] = (1.0 - kSqrt2 * c + c * c) / d;
 }
 
+/**
+ * @brief 计算二阶转置直接 II 型（TDF-II）滤波器在常值输入 x0 下的稳态初始状态
+ */
 void filterInitialState(Real x0, const Double b[3], const Double a[2], Double out[2])
 {
     out[0] = static_cast<Double>(x0) * (1.0 - b[0]);
     out[1] = static_cast<Double>(x0) * (b[2] - a[1]);
 }
 
+/**
+ * @brief 执行单步双精度内部状态的二阶 TDF-II IIR 滤波递推
+ */
 Real filterStep(Real x, const Double b[3], const Double a[2], Double state[2])
 {
     const Double xd = static_cast<Double>(x);
@@ -119,6 +143,9 @@ Real filterStep(Real x, const Double b[3], const Double a[2], Double state[2])
     return static_cast<Real>(y);
 }
 
+/**
+ * @brief 向量级二阶巴特沃斯低通滤波：启动前 tau 秒内先用累计均值预热，随后无缝切换至 IIR 稳态递推
+ */
 void filterVec(const Real x[],
                size_t n,
                Real tau,
@@ -160,6 +187,9 @@ void filterVec(const Real x[],
     }
 }
 
+/**
+ * @brief 将 3×3 矩阵设为缩放单位阵 scale * I
+ */
 void matrix3SetToScaledIdentity(Real scale, Real out[9])
 {
     std::memset(out, 0, 9 * sizeof(Real));
@@ -168,6 +198,9 @@ void matrix3SetToScaledIdentity(Real scale, Real out[9])
     out[8] = scale;
 }
 
+/**
+ * @brief 3×3 矩阵乘法 out = in1 * in2（内部使用临时缓冲支持原地写回）
+ */
 void matrix3Multiply(const Real in1[9], const Real in2[9], Real out[9])
 {
     Real tmp[9];
@@ -183,6 +216,9 @@ void matrix3Multiply(const Real in1[9], const Real in2[9], Real out[9])
     std::memcpy(out, tmp, sizeof(tmp));
 }
 
+/**
+ * @brief 3×3 矩阵转置乘法 out = in1^T * in2
+ */
 void matrix3MultiplyTpsFirst(const Real in1[9], const Real in2[9], Real out[9])
 {
     Real tmp[9];
@@ -198,6 +234,9 @@ void matrix3MultiplyTpsFirst(const Real in1[9], const Real in2[9], Real out[9])
     std::memcpy(out, tmp, sizeof(tmp));
 }
 
+/**
+ * @brief 3×3 矩阵转置乘法 out = in1 * in2^T
+ */
 void matrix3MultiplyTpsSecond(const Real in1[9], const Real in2[9], Real out[9])
 {
     Real tmp[9];
@@ -213,6 +252,9 @@ void matrix3MultiplyTpsSecond(const Real in1[9], const Real in2[9], Real out[9])
     std::memcpy(out, tmp, sizeof(tmp));
 }
 
+/**
+ * @brief 双精度伴随矩阵法求 3×3 矩阵逆（奇异时清零输出并返回 false）
+ */
 bool matrix3Inv(const Real in[9], Real out[9])
 {
     const Double a = static_cast<Double>(in[4]) * in[8] - static_cast<Double>(in[5]) * in[7];
@@ -246,11 +288,19 @@ bool matrix3Inv(const Real in[9], Real out[9])
 
 } // namespace
 
+/**
+ * @brief 使用默认参数与采样周期 dt 初始化 VQF 6 轴姿态解算器
+ */
 void VqfFilter::init(float dt)
 {
     init(dt, Params{});
 }
 
+/**
+ * @brief 使用自定义参数初始化 VQF：预计算巴特沃斯低通系数、零偏 KF 噪声方差并复位状态
+ * @param dt     IMU 采样周期（s）
+ * @param params VQF 算法参数（低通时间常数、静止检测阈值、零偏估计方差等）
+ */
 void VqfFilter::init(float dt, const Params &params)
 {
     params_ = params;
@@ -286,6 +336,7 @@ void VqfFilter::init(float dt, const Params &params)
     std::memset(bias_, 0, sizeof(bias_));
     matrix3SetToScaledIdentity(bias_p0_, bias_p_);
 
+    /* 用 NaN 哨兵标记低通滤波器处于启动均值预热阶段 */
     const Double nan_d = std::numeric_limits<Double>::quiet_NaN();
     const Real nan_f = std::numeric_limits<Real>::quiet_NaN();
 
@@ -321,6 +372,15 @@ void VqfFilter::init(float dt, const Params &params)
     yaw_total_angle_ = 0.0f;
 }
 
+/**
+ * @brief 执行一拍 VQF 6 轴 IMU 融合更新（陀螺积分 + 惯性系重力低通倾角修正 + 运动/静止零偏 KF）
+ * @param gx 陀螺仪 X 轴角速度（rad/s）
+ * @param gy 陀螺仪 Y 轴角速度（rad/s）
+ * @param gz 陀螺仪 Z 轴角速度（rad/s）
+ * @param ax 加速度计 X 轴比力（m/s^2）
+ * @param ay 加速度计 Y 轴比力（m/s^2）
+ * @param az 加速度计 Z 轴比力（m/s^2）
+ */
 void VqfFilter::update(float gx, float gy, float gz, float ax, float ay, float az)
 {
     const Real gyr[3] = {gx, gy, gz};
@@ -389,6 +449,7 @@ void VqfFilter::update(float gx, float gy, float gz, float ax, float ay, float a
         }
     }
 
+    /* 将机体系比力旋转到近惯性系做低通以滤除线性运动加速度，再用最短弧四元数修正倾角 */
     Real acc_earth[3];
     quatRotate(gyr_quat_, acc, acc_earth);
     filterVec(acc_earth, 3, params_.tau_acc, acc_ts_, acc_lp_b_, acc_lp_a_, acc_lp_state_, last_acc_lp_);
@@ -487,6 +548,7 @@ void VqfFilter::update(float gx, float gy, float gz, float ax, float ay, float a
             bias_p_[8] += bias_v_;
         }
 
+        /* 4. 3×3 卡尔曼增益与后验零偏/协方差更新：K = P*R^T*(R*P*R^T + diag(w))^{-1} */
         if (w[0] >= 0.0f)
         {
             vecClip(e, 3, -bias_clip_rad, bias_clip_rad);
@@ -516,6 +578,9 @@ void VqfFilter::update(float gx, float gy, float gz, float ax, float ay, float a
     }
 }
 
+/**
+ * @brief 合成最终 6 轴姿态四元数 q = acc_quat ⊗ gyr_quat，并解算欧拉角与多圈连续偏航角
+ */
 void VqfFilter::output()
 {
     quatMultiply(acc_quat_, gyr_quat_, q_);
@@ -525,6 +590,7 @@ void VqfFilter::output()
     const float q2 = q_[2];
     const float q3 = q_[3];
 
+    /* 钳位 sin(pitch) 至 [-1, 1]，防止浮点舍入超出 asin 定义域产生 NaN */
     float sinp = 2.0f * (q0 * q2 - q1 * q3);
     if (sinp > 1.0f)
     {

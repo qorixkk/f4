@@ -1,13 +1,23 @@
+/**
+ * @file referee_custom.cpp
+ * @brief 机器人经图传链路向自定义控制器回传数据的协议组帧模块实现
+ */
 #include "referee_custom.hpp"
 #include "crc_ref.hpp"
 
 namespace mod {
 
+/**
+ * @brief 获取全局唯一 RefereeCustom 单例引用（默认绑定 RefereeVt 单例）
+ */
 RefereeCustom &RefereeCustom::instance() noexcept {
     static RefereeCustom s_instance(&RefereeVt::instance());
     return s_instance;
 }
 
+/**
+ * @brief 封装机器人至自定义控制器的数据帧（含帧头 CRC8 与整帧 CRC16）并经图传串口发送
+ */
 void RefereeCustom::refresh(const Robot2CustomData &robot_data) {
     if (vt_ == nullptr) {
         return;
@@ -19,6 +29,7 @@ void RefereeCustom::refresh(const Robot2CustomData &robot_data) {
     constexpr uint16_t kCrc8Len   = static_cast<uint16_t>(JudgeFrameLength::Crc8);
     constexpr uint16_t kDataLen   = static_cast<uint16_t>(InteractiveDataLength::RobotCustomData);
 
+    // 按裁判系统协议封装帧头、命令码（0x0309）、载荷与帧尾 CRC16
     RobotCustomRefreshFrame frame{};
     frame.frame_header.sof         = kRefereeSof;
     frame.frame_header.data_length = kDataLen;

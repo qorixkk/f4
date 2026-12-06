@@ -1,6 +1,9 @@
 /**
  * @file shoot.cpp
- * @brief 发射机构应用实现
+ * @brief 发射机构应用实现（双摩擦轮速度/电流串级闭环与多模式拨弹状态机）
+ *
+ * 负责初始化左右 M3508 摩擦轮与 M2006 拨盘电机，周期任务中处理急停、
+ * 拨盘工作模式（停转/单发/三连发/连发/反转退弹）、摩擦轮按弹速分级调速及弹舱控制。
  */
 
 #include "shoot.hpp"
@@ -10,12 +13,18 @@
 
 namespace app {
 
+/**
+ * @brief 获取发射机构应用全局单例引用
+ */
 Shoot &Shoot::instance() noexcept
 {
     static Shoot inst;
     return inst;
 }
 
+/**
+ * @brief 初始化左右摩擦轮电机、拨盘电机及发射机构 Topic 发布订阅句柄
+ */
 void Shoot::init()
 {
     // 左摩擦轮
@@ -99,6 +108,9 @@ void Shoot::init()
     shoot_sub_ = mod::Topic<ShootCtrlCmd>::instance().createSubscriber();
 }
 
+/**
+ * @brief 发射机构周期控制任务：处理急停、拨盘发弹模式状态机、摩擦轮弹速映射与弹舱控制
+ */
 void Shoot::task()
 {
     // 从 cmd 获取控制数据

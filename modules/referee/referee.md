@@ -1,196 +1,99 @@
-# referee
+# Referee（裁判系统与客户端 UI 模块）
 
-## referee运行流程
+`modules/referee/` 实现了 RoboMaster 裁判系统常规链路与图传链路双链路通信、客户端自定义 UI 绘制与增量刷新、以及自定义控制器交互，全部定义在 `namespace mod` 下。
 
-首先在chassis的初始化中调用裁判系统初始化函数，将要绘制的uidata的指针传递给接口，接口会返回裁判系统的反馈数据指针。然后，在refereeUItask里进行UI初始化，确定ui发送的目标并绘制初始化UI。完成后，uitask会以10hz的频率按顺序更新UI。
+## 文件与类索引
 
-## 如何绘制你的自定义UI？以绘制超级电容能量条为例
+| 文件 | 核心类 / 结构 | 说明 |
+|---|---|---|
+| `rm_referee.hpp` / `.cpp` | `mod::Referee`、`mod::RefereeInfo`、`mod::RefereeId` | 常规链路裁判系统串口 DMA+IDLE 接收、CRC 校验解析、发送限流与 `mod::Daemon` 离线监控 |
+| `referee_UI.hpp` / `.cpp` | `mod::RefereeUi` | 客户端 UI 图形/字符构造器与变参批量发送器（内置包序号 `seq_`，无全局状态） |
+| `referee_task.hpp` / `.cpp` | `mod::RefereeUiTask`、`DisplayState` | 机器人状态 UI 增量刷新任务管理器（与 `application/` 解耦） |
+| `referee_vt.hpp` / `.cpp` | `mod::RefereeVt`、`mod::RefereeVtInfo` | 图传链路独立收发器，可与常规链路同时运行 |
+| `referee_vt_task.hpp` / `.cpp` | `mod::RefereeVtTask` | 图传链路任务封装 |
+| `referee_custom.hpp` / `.cpp` | `mod::RefereeCustom` | 机器人向自定义控制器发送数据（`cmd_id = 0x0309`） |
+| `referee_protocol.hpp` | `RefereeCmdId`、`UiGraphOperate`、`UiGraphColor` 等 | 2026 裁判系统串口协议帧头、命令码与紧凑数据结构定义 |
+| `crc_ref.hpp` / `.cpp` | CRC8 / CRC16 校验函数 | 裁判系统标准查表 CRC 校验 |
 
-UI的绘制包含初始化和TASK两个部分，初始化部分在`MyUIInit`函数中，TASK部分在`MyUIRefresh`函数中。
+## 运行流程
 
-### 初始化部分
+1. 在底盘或机器人初始化中，调用 `mod::RefereeUiTask::instance().init(&huart6, &ui_state)`（或先 `mod::Referee::instance().init(&huart6)` 再绑定 `RefereeUiTask`），返回 `mod::RefereeInfo *` 用于读取裁判系统功率、热量、血量等反馈。
+2. 等待收到 `GameRobotState` 后，`initUi()` 会根据 `robot_id` 确定客户端 ID 并绘制所有静态 UI 与动态 UI 初始帧。
+3. 在 RTOS 任务中以 10 Hz 左右周期调用 `mod::RefereeUiTask::instance().task()`，内部检测 `DisplayState` 中各模式和功率值的变化，仅对发生变化的 UI 元素下发 `UiGraphOperate::Change` 增量刷新帧。
 
-初始化部分的UI主要有两个目的：静态UI的绘制、为动态UI的绘制做准备。
+## 自定义 UI 绘制示例（以超级电容能量条为例）
 
-分析超级电容能量条功能可知，此UI包含如下：
-Power：xxx Power为静态不变的，冒号后的xxx为变化的量。
-方框以及方框内的能量条：方框为静态不变的，能量条为变化的量。（参考游戏血条）
+UI 绘制分为 **初始化（`UiGraphOperate::Add`）** 和 **动态刷新（`UiGraphOperate::Change`）** 两部分，由 `mod::RefereeUi` 的静态图形构造方法和成员发送方法配合完成。
 
-因而，静态UI的绘制包含如下：
-绘制字符“Power:”、绘制矩形方框。
-为动态UI的准备如下：
-绘制矩形方框内的初始能量条、绘制Power的初始值。
+### 1. 初始化静态与初始动态 UI
 
-### 绘制字符“Power:”
+```cpp
+#include "referee_UI.hpp"
 
-设置绘制用结构体，此处使用数组是因为需要绘制多个字符。本次绘制的字符为“Power:”，只是用到了第6个，即xxx[5]：
+mod::RefereeUi ui(&mod::Referee::instance());
+const mod::RefereeId &id = mod::Referee::instance().info().referee_id;
 
-```c
-static String_Data_t UI_State_sta[6];  // 静态
+// 绘制静态文字 "Power:"
+mod::StringData power_label{};
+mod::RefereeUi::drawChar(power_label, "ss5", mod::UiGraphOperate::Add, 7,
+                         mod::UiGraphColor::Green, 18, 2, 620, 230, "Power:");
+ui.refreshChar(id, power_label);
+
+// 绘制能量条外框（矩形）
+mod::GraphData energy_box{};
+mod::RefereeUi::drawRectangle(energy_box, "ss6", mod::UiGraphOperate::Add, 7,
+                              mod::UiGraphColor::Green, 20, 720, 220, 820, 240);
+ui.refreshGraphs(id, energy_box);
+
+// 绘制功率初始数值与初始能量条，并打包为 2 图形一帧发送
+mod::GraphData energy_val{};
+mod::GraphData energy_bar{};
+mod::RefereeUi::drawFloat(energy_val, "sd5", mod::UiGraphOperate::Add, 8,
+                          mod::UiGraphColor::Green, 18, 2, 2, 750, 230, 24000);
+mod::RefereeUi::drawLine(energy_bar, "sd6", mod::UiGraphOperate::Add, 8,
+                         mod::UiGraphColor::Pink, 30, 720, 160, 1020, 160);
+ui.refreshGraphs(id, energy_val, energy_bar); // 编译期校验数量为 1/2/5/7
 ```
 
-字符格式以及内容设置：
+### 2. 动态变化检测与增量刷新
 
-```c
-UICharDraw(&UI_State_sta[5], "ss5", UI_Graph_ADD, 7, UI_Color_Green, 18, 2, 620, 230, "Power:");
+`mod::RefereeUiTask::DisplayState` 内置了模式字段、上一拍记录字段及 `DirtyFlags` 位域（`chassis_flag`、`gimbal_flag`、`shoot_flag`、`lid_flag`、`friction_flag`、`power_flag`）。应用层只需更新 `DisplayState`：
 
-//各参数意义如下，函数定义中有详细注释：
-        string String_Data类型变量指针，用于存放字符串数据
-        stringname[3]   字符串名称，用于标识更改
-        String_Operate   字符串操作，初始化时一般使用"UI_Graph_ADD"
-        String_Layer    图层0-9
-        String_Color    字符串颜色
-        String_Size     字号
-        String_Width    字符串线宽
-        Start_x、Start_y    开始坐标
-        *stringdata    字符串数据
-
-//设置完毕后，使用“Char_ReFresh”发送即可：
-UICharRefresh(&referee_recv_info->referee_id, UI_State_sta[5]);
-```
-
-### 绘制能量框
-
-定义一个图形类结构体，用于绘制能量框：
-
-```c
-static Graph_Data_t UI_energy_line[3]; // 电容能量条
-```
-
-能量框参数设置以及发送函数：
-
-```c
-UIRectangleDraw(&UI_energy_line[0],"ss6", UI_Graph_ADD, 7, UI_Color_Green,20, 720, 220, 820, 240)
-UIRefresh(&referee_recv_info->referee_id, 1,UI_energy_line[0]);
-```
-
-### 绘制power的初始值
-
-```c
-UIFloatDraw(&UI_Energy[1], "sd5", UI_Graph_ADD, 8, UI_Color_Green, 18, 2, 2, 750, 230, 24000);
-```
-
-### 绘制能量条的初始值
-
-```c
-UILineDraw(&UI_Energy[2], "sd6", UI_Graph_ADD, 8, UI_Color_Pink, 30, 720, 160, 1020, 160);
-```
-
-将两个图形打包发送
-
-```
-UIRefresh(&referee_recv_info->referee_id, 2, UI_Energy[1], UI_Energy[2]);
-```
-
-## TASK部分
-
-task中UI处于动态变化，此时需要检测所画的UI是否发生变化，若发生变化，则刷新对应UI。
-
-### 添加变化检测
-
-绘制功率部分UI，我们需要的是`Chassis_Power_Data_s`中的数据，我们定义`Chassis_Power_Data_s Chassis_Power_Data;`和`Chassis_Power_Data_s Chassis_last_Power_Data;`分别存储此次和上次的对应数据，本次和上次对应检测变化的需求。
-
-```c
-typedef struct
-{
- Referee_Interactive_Flag_t Referee_Interactive_Flag;
- // 为UI绘制以及交互数据所用
- chassis_mode_e chassis_mode;    // 底盘模式
- gimbal_mode_e gimbal_mode;     // 云台模式
- shoot_mode_e shoot_mode;     // 发射模式设置
- friction_mode_e friction_mode;    // 摩擦轮关闭
- lid_mode_e lid_mode;      // 弹舱盖打开
- Chassis_Power_Data_s Chassis_Power_Data; // 功率控制
-
- // 上一次的模式，用于flag判断
- chassis_mode_e chassis_last_mode; 
- gimbal_mode_e gimbal_last_mode;  
- shoot_mode_e shoot_last_mode;  
- friction_mode_e friction_last_mode; 
- lid_mode_e lid_last_mode;   
- Chassis_Power_Data_s Chassis_last_Power_Data;
-
-} Referee_Interactive_info_t;
-```
-
-添加功率变化标志位，`uint32_t Power_flag : 1;`，1为检测到变化，0为未检测到变换
-
-```
-typedef struct
-{
- uint32_t chassis_flag : 1;
- uint32_t gimbal_flag : 1;
- uint32_t shoot_flag : 1;
- uint32_t lid_flag : 1;
- uint32_t friction_flag : 1;
- uint32_t Power_flag : 1;
-} Referee_Interactive_Flag_t;
-```
-
-在变化检测函数中增加对应判断,由于voltage和能量条的变化对应同一个参数`Chassis_last_Power_Data.chassis_power_mx`的变化，所以只需要一个参数即可：
-
-```
-static void UIChangeCheck(Referee_Interactive_info_t *_Interactive_data)
-{
-    if (_Interactive_data->chassis_mode != _Interactive_data->chassis_last_mode)
-    ......
-    ......
-    if (_Interactive_data->lid_mode != _Interactive_data->lid_last_mode)
-    {
-        _Interactive_data->Referee_Interactive_Flag.lid_flag = 1;
-        _Interactive_data->lid_last_mode = _Interactive_data->lid_mode;
-    }
-
-	if (_Interactive_data->Chassis_Power_Data.chassis_power_mx != _Interactive_data->Chassis_last_Power_Data.chassis_power_mx)
-    {
-        _Interactive_data->Referee_Interactive_Flag.Power_flag = 1;
-        _Interactive_data->Chassis_last_Power_Data.chassis_power_mx = _Interactive_data->Chassis_Power_Data.chassis_power_mx;
-    }
+```cpp
+auto &ui_task = mod::RefereeUiTask::instance();
+if (auto *state = ui_task.displayState(); state != nullptr) {
+    state->chassis_mode     = mod::RefereeUiTask::ChassisMode::FollowGimbalYaw;
+    state->chassis_power_mx = cap_voltage;
 }
+// 周期调用 task() 会自动比对变化并发送 UiGraphOperate::Change 帧
+ui_task.task();
 ```
 
-### 根据功率的变化绘制UI
+如需手动更新自定义动态图形，使用 `UiGraphOperate::Change` 重绘同名图形并调用 `refreshGraphs()`：
 
-在绘制变化的UI时，由于初始化时已经使用`UI_Graph_ADD`操作添加了UI，所以在绘制时，需要使用`UI_Graph_Change`操作，以便于刷新UI。
-
-同时，完成UI刷新后，需要将对应的flag置0，以便于下次检测变化
-
-```
-if (_Interactive_data->Referee_Interactive_Flag.Power_flag == 1)
-{
- UIFloatDraw(&UI_Energy[1], "sd5", UI_Graph_Change, 8, UI_Color_Green, 18, 2, 2, 750, 230, _Interactive_data->Chassis_Power_Data.chassis_power_mx * 1000);
- UILineDraw(&UI_Energy[2], "sd6", UI_Graph_Change, 8, UI_Color_Pink, 30, 720, 160, (uint32_t)750 + _Interactive_data->Chassis_Power_Data.chassis_power_mx * 30, 160);
- UIRefresh(&referee_recv_info->referee_id, 2, UI_Energy[1], UI_Energy[2]);
- _Interactive_data->Referee_Interactive_Flag.Power_flag = 0;
-}
+```cpp
+mod::RefereeUi::drawFloat(energy_val, "sd5", mod::UiGraphOperate::Change, 8,
+                          mod::UiGraphColor::Green, 18, 2, 2, 750, 230,
+                          static_cast<int32_t>(cap_voltage * 1000.0f));
+mod::RefereeUi::drawLine(energy_bar, "sd6", mod::UiGraphOperate::Change, 8,
+                         mod::UiGraphColor::Pink, 30, 720, 160,
+                         750 + static_cast<uint32_t>(cap_voltage * 30.0f), 160);
+ui.refreshGraphs(id, energy_val, energy_bar);
 ```
 
----
+## 图传链路与自定义控制器
 
-若需要进行多机交互，可增加此函数：
+```cpp
+#include "referee_vt_task.hpp"
+#include "referee_custom.hpp"
 
-```c
-void CommBetweenRobotSend(referee_id_t *_id, robot_interactive_data_t *_data)
-{
- Communicate_SendData_t SendData;
- uint8_t temp_datalength = Interactive_Data_LEN_Head + Communicate_Data_LEN; // 计算交互数据长度  6+n,n为交互数据长度
+// 1. 初始化图传链路串口
+mod::RefereeVtInfo *vt_info = mod::RefereeVtTask::instance().init(&huart1);
 
- SendData.FrameHeader.SOF = REFEREE_SOF;
- SendData.FrameHeader.DataLength = temp_datalength;
- SendData.FrameHeader.Seq = UI_Seq;
- SendData.FrameHeader.CRC8 = Get_CRC8_Check_Sum((uint8_t *)&SendData, LEN_CRC8, 0xFF);
-
- SendData.CmdID = ID_student_interactive;
-
- SendData.datahead.data_cmd_id = Communicate_Data_ID;
- SendData.datahead.sender_ID = _id->Robot_ID;
- SendData.datahead.receiver_ID = _id->Receiver_Robot_ID;
-
- SendData.Data = *_data;
-
- SendData.frametail = Get_CRC16_Check_Sum((uint8_t *)&SendData, LEN_HEADER + LEN_CMDID + temp_datalength, 0xFFFF);
-
- RefereeSend((uint8_t *)&SendData, LEN_HEADER + LEN_CMDID + temp_datalength + LEN_TAIL); // 发送
- UI_Seq++;                    // 包序号+1
-}
+// 2. 向自定义控制器发送 30 字节数据（cmd_id 0x0309）
+mod::Robot2CustomData custom_tx{};
+mod::RefereeCustom::instance().bind(mod::RefereeVt::instance());
+mod::RefereeCustom::instance().refresh(custom_tx);
 ```
+
+> **发送速率注意**：`mod::Referee::send()` 内部带 `osDelay(34)` 限流；`mod::RefereeVt::sendSelfClient()` 带 `osDelay(20)`；`mod::RefereeVt::sendCustom()` 带 `osDelay(100)`，请在独立的 RTOS 任务中调用，切勿在高频控制任务中直接调用。

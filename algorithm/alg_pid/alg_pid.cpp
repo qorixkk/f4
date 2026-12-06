@@ -18,6 +18,10 @@
 
 namespace alg {
 
+/**
+ * @brief 按配置结构初始化 PID 参数与微分支路低通滤波器（支持在线平滑重配）
+ * @param cfg PID 配置结构体（增益、限幅、周期、死区、变速积分、积分分离、微分滤波）
+ */
 void Pid::init(const Config &cfg)
 {
     /* 控制周期 d_t 必须是有限正数，否则积分/微分计算会除零或发散，直接跳过 */
@@ -67,6 +71,9 @@ void Pid::init(const Config &cfg)
     }
 }
 
+/**
+ * @brief 清零 PID 全部历史误差、积分累加量、输出与微分滤波器状态
+ */
 void Pid::reset()
 {
     target_ = 0.0f;
@@ -80,6 +87,12 @@ void Pid::reset()
     d_filter_.reset(0.0f);
 }
 
+/**
+ * @brief 执行一拍 PID 控制律计算并返回限幅后的控制输出
+ * @param target 本拍目标参考值
+ * @param now    本拍实际测量反馈值
+ * @return 限幅后的控制量；若输入或中间结果非法则保持上一拍输出不变
+ */
 float Pid::calculate(float target, float now)
 {
     /* 1. 入口安全检查：任一输入为 NaN/Inf 或 d_t 未正确初始化时，直接保持上一拍输出 */

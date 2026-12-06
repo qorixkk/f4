@@ -1,3 +1,7 @@
+/**
+ * @file unicomm.cpp
+ * @brief 通用可配置帧协议编解码器实现，支持定长/变长帧、帧头帧尾与 CRC8/CRC16 校验
+ */
 #include "unicomm.hpp"
 
 #include "crc16.hpp"
@@ -7,6 +11,9 @@
 
 namespace mod {
 
+/**
+ * @brief 返回当前校验方式占用的字节数（None=0, CRC8=1, CRC16=2）
+ */
 uint16_t UniComm::checksumSize() const noexcept {
     switch (config_.checksum) {
         case ChecksumType::Crc8:
@@ -19,8 +26,11 @@ uint16_t UniComm::checksumSize() const noexcept {
     }
 }
 
+/**
+ * @brief 计算单帧除有效载荷外的协议固定开销字节数（帧头 + 可选长度 + 校验 + 可选帧尾）
+ */
 uint16_t UniComm::frameOverhead() const noexcept {
-    uint16_t overhead = 1; // header
+    uint16_t overhead = 1; // 1 字节帧头
     if (config_.variable_length) {
         overhead = static_cast<uint16_t>(overhead + 1);
     }
@@ -31,6 +41,9 @@ uint16_t UniComm::frameOverhead() const noexcept {
     return overhead;
 }
 
+/**
+ * @brief 将载荷封装为完整协议帧：[Header][可选 Len][Payload][可选 CRC8/CRC16][可选 Tail]
+ */
 uint16_t UniComm::pack(const uint8_t* payload,
                        uint16_t payload_len,
                        uint8_t* out_buf,
@@ -54,6 +67,7 @@ uint16_t UniComm::pack(const uint8_t* payload,
         return 0;
     }
 
+    // 写入帧头及可选 1 字节载荷长度
     uint16_t pos   = 0;
     out_buf[pos++] = config_.header;
     if (config_.variable_length) {
@@ -65,6 +79,7 @@ uint16_t UniComm::pack(const uint8_t* payload,
         pos = static_cast<uint16_t>(pos + payload_len);
     }
 
+    // 追加校验字段：CRC8 仅覆盖载荷区，CRC16 覆盖从帧头到载荷末尾的完整前缀（小端写入）
     switch (config_.checksum) {
         case ChecksumType::Crc8:
             out_buf[pos++] = alg::crc::crc8(payload, payload_len);
@@ -87,6 +102,9 @@ uint16_t UniComm::pack(const uint8_t* payload,
     return pos;
 }
 
+/**
+ * @brief 在原始字节流中滑动搜索合法帧头，校验帧尾与 CRC 后提取首帧有效载荷
+ */
 uint16_t UniComm::unpack(const uint8_t* raw_buf,
                          uint16_t raw_len,
                          uint8_t* out_payload,
@@ -100,6 +118,7 @@ uint16_t UniComm::unpack(const uint8_t* raw_buf,
         return 0;
     }
 
+    // 逐字节滑动窗口搜索帧头，支持跳过前导噪声字节
     for (uint16_t start = 0; start + overhead <= raw_len; ++start) {
         if (raw_buf[start] != config_.header) {
             continue;
@@ -123,10 +142,12 @@ uint16_t UniComm::unpack(const uint8_t* raw_buf,
         const uint8_t* payload_ptr = raw_buf + pos;
         uint16_t check_pos         = static_cast<uint16_t>(pos + payload_len);
 
+        // 若启用帧尾，先校验末字节是否匹配
         if (config_.use_tail && raw_buf[start + frame_len - 1] != config_.tail) {
             continue;
         }
 
+        // 执行 CRC8 或 CRC16 校验，失败则继续向后滑动搜索
         bool checksum_ok = true;
         switch (config_.checksum) {
             case ChecksumType::Crc8:

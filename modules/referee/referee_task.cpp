@@ -1,14 +1,24 @@
+/**
+ * @file referee_task.cpp
+ * @brief 裁判系统 UI 刷新调度任务实现，负责静态元素初始化绘制与动态状态增量更新
+ */
 #include "referee_task.hpp"
 #include "cmsis_os.h"
 #include "task.h"
 
 namespace mod {
 
+/**
+ * @brief 获取全局唯一 RefereeUiTask 单例引用
+ */
 RefereeUiTask &RefereeUiTask::instance() noexcept {
     static RefereeUiTask s_instance;
     return s_instance;
 }
 
+/**
+ * @brief 初始化裁判系统串口单例并绑定 UI 显示状态数据源
+ */
 RefereeInfo *RefereeUiTask::init(UART_HandleTypeDef *referee_usart_handle, DisplayState *ui_data) {
     auto &ref = Referee::instance();
     ref.init(referee_usart_handle);
@@ -16,6 +26,9 @@ RefereeInfo *RefereeUiTask::init(UART_HandleTypeDef *referee_usart_handle, Displ
     return &ref.info();
 }
 
+/**
+ * @brief 绑定已有 Referee 实例与 UI 显示状态结构体
+ */
 bool RefereeUiTask::init(Referee &referee, DisplayState *ui_data) noexcept {
     referee_          = &referee;
     interactive_data_ = ui_data;
@@ -23,12 +36,16 @@ bool RefereeUiTask::init(Referee &referee, DisplayState *ui_data) noexcept {
     return true;
 }
 
+/**
+ * @brief 等待获取机器人 ID 后清屏并绘制所有静态准星、标签及动态元素的初始画面
+ */
 void RefereeUiTask::initUi() {
     if (referee_ == nullptr || !referee_->info().init_flag) {
         vTaskDelete(nullptr);
         return;
     }
 
+    // 等待裁判系统上报有效机器人 ID，以便推算对应客户端 ID
     while (referee_->info().game_robot_state.robot_id == 0) {
         osDelay(100);
     }
@@ -84,11 +101,17 @@ void RefereeUiTask::initUi() {
     ui_.refreshGraphs(id, energy_[1], energy_[2]);
 }
 
+/**
+ * @brief UI 周期调度入口：运行模式演示测试并增量刷新客户端图形
+ */
 void RefereeUiTask::task() {
     runModeTest();
     refresh();
 }
 
+/**
+ * @brief 周期轮换各子系统显示模式与功率值（用于 UI 显示联调测试）
+ */
 void RefereeUiTask::runModeTest() noexcept {
     if (interactive_data_ == nullptr) {
         return;
@@ -138,6 +161,9 @@ void RefereeUiTask::runModeTest() noexcept {
     }
 }
 
+/**
+ * @brief 对比当前状态与上一帧状态，置位发生变更项的重绘标志以减少串口带宽占用
+ */
 void RefereeUiTask::checkChanges() noexcept {
     if (interactive_data_ == nullptr) {
         return;
@@ -170,6 +196,9 @@ void RefereeUiTask::checkChanges() noexcept {
     }
 }
 
+/**
+ * @brief 按脏标志增量发送各动态文本与功率条的 Change 修改帧
+ */
 void RefereeUiTask::refresh() {
     if (referee_ == nullptr || interactive_data_ == nullptr) {
         return;
@@ -179,7 +208,7 @@ void RefereeUiTask::refresh() {
     const auto &id = referee_->info().referee_id;
     auto &d        = *interactive_data_;
 
-    // chassis
+    // 底盘模式文本刷新
     if (d.flags.chassis_flag == 1) {
         switch (d.chassis_mode) {
         case ChassisMode::ZeroForce:
@@ -199,7 +228,7 @@ void RefereeUiTask::refresh() {
         d.flags.chassis_flag = 0;
     }
 
-    // gimbal
+    // 云台模式文本刷新
     if (d.flags.gimbal_flag == 1) {
         switch (d.gimbal_mode) {
         case GimbalMode::ZeroForce:
@@ -216,7 +245,7 @@ void RefereeUiTask::refresh() {
         d.flags.gimbal_flag = 0;
     }
 
-    // shoot
+    // 发射机构状态文本刷新
     if (d.flags.shoot_flag == 1) {
         RefereeUi::drawChar(state_dynamic_[2], "sd2", UiGraphOperate::Change, 8, UiGraphColor::Pink, 15, 2, 270, 650,
                             d.shoot_mode == ShootMode::On ? "on " : "off");
@@ -224,7 +253,7 @@ void RefereeUiTask::refresh() {
         d.flags.shoot_flag = 0;
     }
 
-    // friction
+    // 摩擦轮状态文本刷新
     if (d.flags.friction_flag == 1) {
         RefereeUi::drawChar(state_dynamic_[3], "sd3", UiGraphOperate::Change, 8, UiGraphColor::Pink, 15, 2, 270, 600,
                             d.friction_mode == FrictionMode::On ? "on " : "off");
@@ -232,7 +261,7 @@ void RefereeUiTask::refresh() {
         d.flags.friction_flag = 0;
     }
 
-    // lid
+    // 弹舱盖状态文本刷新
     if (d.flags.lid_flag == 1) {
         RefereeUi::drawChar(state_dynamic_[4], "sd4", UiGraphOperate::Change, 8, UiGraphColor::Pink, 15, 2, 270, 550,
                             d.lid_mode == LidMode::Open ? "open " : "close");
@@ -240,7 +269,7 @@ void RefereeUiTask::refresh() {
         d.flags.lid_flag = 0;
     }
 
-    // power
+    // 功率数值与能量条刷新
     if (d.flags.power_flag == 1) {
         RefereeUi::drawFloat(energy_[1], "sd5", UiGraphOperate::Change, 8, UiGraphColor::Green, 18, 2, 2, 750, 230,
                              static_cast<int32_t>(d.chassis_power_mx * 1000.0f));

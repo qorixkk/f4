@@ -1,10 +1,10 @@
 # `alg_cbf` — 控制障碍函数（CBF）安全滤波器
 
-本模块为纯 C11 实现（移植自 `MermaidFAR/H7_BSP`），无动态内存分配，用于在名义控制器（PID / LQR / 人工遥控）与底层执行器之间充当**最小侵入式安全护栏**：在尽可能保持名义控制量 $\mathbf{u}_{\text{nom}}$ 的前提下，保证系统状态前向不变地留在安全集合内。
+本模块为纯 C++20 实现（头文件 `alg_cbf.hpp`、实现文件 `alg_cbf.cpp`，命名空间 `alg`），无动态内存分配，用于在名义控制器（PID / LQR / 人工遥控）与底层执行器之间充当**最小侵入式安全护栏**：在尽可能保持名义控制量 $\mathbf{u}_{\text{nom}}$ 的前提下，保证系统状态前向不变地留在安全集合内。
 
-模块包含两套独立组件：
-1. **标量解析 CBF（`ALG_CBF_Scalar_t`）**：针对单输入一阶/二阶系统的双边状态限位 $[x_{\min}, x_{\max}]$，解析求解无迭代，微秒级耗时。
-2. **多约束软松弛 CBF-QP（`ALG_CBF_QP_t`）**：支持最多 4 维控制输入、8 条线性安全约束，带二次松弛变量避免冲突无解，采用「对偶 Nesterov 加速投影梯度 + 原始投影牛顿精修」两阶段求解。
+模块包含两套独立类：
+1. **标量解析 CBF（`alg::CbfScalar`）**：针对单输入一阶/二阶系统的双边状态限位 $[x_{\min}, x_{\max}]$，解析求解无迭代，微秒级耗时。
+2. **多约束软松弛 CBF-QP（`alg::CbfQp`）**：支持最多 4 维控制输入、8 条线性安全约束，带二次松弛变量避免冲突无解，采用「对偶 Nesterov 加速投影梯度 + 原始投影牛顿精修」两阶段求解。
 
 ---
 
@@ -51,64 +51,67 @@ $$\min_{\mathbf{u} \in [\mathbf{u}_{\min}, \mathbf{u}_{\max}],\; \boldsymbol{\de
 
 ---
 
-## 2. 结构体、宏与参数表
+## 2. 类接口、枚举与参数表
 
-### 2.1 `ALG_CBF_Scalar_t`
+### 2.1 `alg::CbfScalar`
 
-| 字段 | 类型 | 含义 |
+嵌套枚举 `CbfScalar::Mode : uint8_t`：
+- `Mode::Uninitialized`：未初始化状态
+- `Mode::FirstOrder`：一阶系统 $\dot{x} = f_0 + b_0 u$
+- `Mode::SecondOrder`：二阶系统 $\dot{x} = v,\; \dot{v} = f_0 + b_0 u$
+
+| 成员函数 | 签名 | 说明 |
 | :--- | :--- | :--- |
-| `mode` | `ALG_CBF_Scalar_Mode_e` | `FIRST_ORDER` / `SECOND_ORDER` / `UNINITIALIZED` |
-| `x_min, x_max` | `float` | 状态安全下界与上界（须 $x_{\min} < x_{\max}$） |
-| `u_min, u_max` | `float` | 执行器输出下限与上限（须 $u_{\min} \le u_{\max}$） |
-| `rate` | `float` | 等效速度系数（一阶为 `0`，二阶为 $\alpha_1 + \alpha_2$） |
-| `stiffness` | `float` | 等效位置系数（一阶为 $\alpha$，二阶为 $\alpha_1 \alpha_2 > 0$） |
-| `input_gain` | `float` | 控制输入增益 $b_0 \ne 0$ |
-| `out` | `float` | 滤波后的安全控制量 |
-| `active` | `bool` | 约束介入标志（`out != u_nom` 或异常/不可行时为 `true`） |
+| 一阶初始化 | `bool initFirstOrder(float x_min, float x_max, float alpha, float b0, float u_min, float u_max)` | 要求 $x_{\min} < x_{\max},\; \alpha > 0,\; b_0 \ne 0,\; u_{\min} \le u_{\max}$ |
+| 二阶初始化 | `bool initSecondOrder(float x_min, float x_max, float alpha1, float alpha2, float b0, float u_min, float u_max)` | 要求 $\alpha_1 > 0,\; \alpha_2 > 0$ |
+| 动态改界 | `bool setStateBounds(float x_min, float x_max)` / `bool setInputBounds(float u_min, float u_max)` | 运行时动态更新状态/执行器安全边界 |
+| 一阶滤波 | `bool filterFirstOrder(float u_nom, float x, float drift_f0 = 0.0f)` | 安全区间与执行器限幅交集非空返回 `true` |
+| 二阶滤波 | `bool filterSecondOrder(float u_nom, float x, float v, float drift_f0 = 0.0f)` | 可行且求解成功返回 `true`，否则输出尽力保护值 |
+| 只读查询 | `mode()`, `xMin()`, `xMax()`, `uMin()`, `uMax()`, `rate()`, `stiffness()`, `inputGain()`, `out()`, `isActive()` | 查询参数、安全控制输出及约束介入标志 |
 
-### 2.2 `ALG_CBF_QP_t` 与容量宏
+### 2.2 `alg::CbfQp`
 
-- 容量上限：`ALG_CBF_QP_MAX_CTRL_DIM = 4`，`ALG_CBF_QP_MAX_CONSTRAINTS = 8`，`ALG_CBF_QP_MAX_ITERATIONS = 64U`。
+静态常量：
+- `CbfQp::kMaxCtrlDim = 4`（最大控制维度）
+- `CbfQp::kMaxConstraints = 8`（最大线性约束条数）
+- `CbfQp::kMaxIterations = 64U`（允许配置的最大迭代次数上限）
 
-| 参数 / 字段 | 含义 | 约束 / 建议值 |
+| 成员函数 | 签名 | 说明 |
 | :--- | :--- | :--- |
-| `control_dim` | 控制维度 $n$ | `1 ~ 4` |
-| `max_constraints` | 最大约束条数 | `1 ~ 8` |
-| `u_min, u_max` | 执行器盒约束 | $u_{\min, i} \le u_{\max, i}$ |
-| `slack_weight` | 松弛惩罚权重 $w$（内部存 `inverse_weight = 1/w`） | $> 0$，常用 `100.0f ~ 10000.0f` |
-| `max_iterations` | 总迭代次数上限 | `1 ~ 64`，常用 `24 ~ 40` |
-| `tolerance` | KKT 收敛容差 | $> 0$，常用 `1e-4f ~ 1e-3f` |
-| `out[]` | 最优安全控制输出 | 长度 `control_dim` |
-| `active` / `converged` | 约束介入标志 / 收敛标志 | 每次 `Solve` 后更新 |
+| 构造 / 初始化 | `CbfQp(int control_dim, int max_constraints, const float *u_min, const float *u_max, float slack_weight, uint32_t max_iterations, float tolerance)` / `bool init(...)` | `control_dim` `1~4`，`max_constraints` `1~8`，`slack_weight > 0`（常用 `100~10000`），`max_iterations` `1~64`，`tolerance > 0` |
+| 清空约束 | `void clearConstraints()` | 清空本周期已添加的所有线性安全约束 |
+| 追加约束 | `bool addConstraint(const float *a, float b)` | 追加一条线性约束 $\mathbf{a}^T \mathbf{u} + \delta \ge b$ |
+| 求解 | `bool solve(const float *u_nom)` | 求解当前约束集下的最优安全控制量，异常时 `out()` 安全回零 |
+| 只读查询 | `controlDim()`, `maxConstraints()`, `constraintCount()`, `isInitialized()`, `isActive()`, `isConverged()` | 查询维度、约束数、约束介入与收敛状态 |
+| 输出查询 | `const float *out() const` / `float out(int idx) const` / `const std::array<float, kMaxCtrlDim> &outArray() const` | 读取求解得到的安全控制输出 |
 
 ---
 
-## 3. API 用法与完整 C 代码示例
+## 3. C++20 使用示例
 
 ### 3.1 示例 A：云台 Pitch 轴二阶 HOCBF 软限位保护
 
 假设云台转动惯量 $J = 0.02\text{ kg}\cdot\text{m}^2$（故 $b_0 = 1/J = 50$），允许俯仰角 $[-0.45, +0.45]\text{ rad}$，最大力矩 $\pm 2.5\text{ N}\cdot\text{m}$：
 
-```c
-#include "alg_cbf.h"
+```cpp
+#include "alg_cbf.hpp"
 
-static ALG_CBF_Scalar_t pitch_cbf;
+static alg::CbfScalar pitch_cbf;
 
-bool Gimbal_PitchCBF_Init(void)
+bool gimbalPitchCbfInit()
 {
-    /* alpha1 = 12, alpha2 = 12 => 临界阻尼式靠近软限位，无反弹 */
-    return ALG_CBF_Scalar_InitSecondOrder(&pitch_cbf,
-                                          -0.45f, 0.45f, /* 角度安全范围 (rad) */
-                                          12.0f, 12.0f,  /* alpha1, alpha2 */
-                                          50.0f,         /* b0 = 1 / J */
-                                          -2.5f, 2.5f);  /* 力矩限幅 (N·m) */
+    // alpha1 = 12, alpha2 = 12 => 临界阻尼式靠近软限位，无反弹
+    return pitch_cbf.initSecondOrder(-0.45f, 0.45f, // 角度安全范围 (rad)
+                                     12.0f, 12.0f,  // alpha1, alpha2
+                                     50.0f,         // b0 = 1 / J
+                                     -2.5f, 2.5f);  // 力矩限幅 (N·m)
 }
 
-float Gimbal_PitchCBF_Step(float torque_nom, float pitch_rad, float pitch_vel, float gravity_acc)
+float gimbalPitchCbfStep(float torque_nom, float pitch_rad, float pitch_vel, float gravity_acc)
 {
-    /* gravity_acc 为已知重力角加速度漂移项 f0 */
-    (void)ALG_CBF_Scalar_FilterSecondOrder(&pitch_cbf, torque_nom, pitch_rad, pitch_vel, gravity_acc);
-    return pitch_cbf.out;
+    // gravity_acc 为已知重力角加速度漂移项 f0
+    (void)pitch_cbf.filterSecondOrder(torque_nom, pitch_rad, pitch_vel, gravity_acc);
+    return pitch_cbf.out();
 }
 ```
 
@@ -116,40 +119,40 @@ float Gimbal_PitchCBF_Step(float torque_nom, float pitch_rad, float pitch_vel, f
 
 设底盘质点模型 $\dot{p}_x = v_x,\; \dot{p}_y = v_y$，安全障碍为与障碍物 $(o_x, o_y)$ 距离不小于 $R$：$h = (p_x - o_x)^2 + (p_y - o_y)^2 - R^2 \ge 0$，则 $\dot{h} + \alpha h \ge 0 \iff 2(p_x - o_x) v_x + 2(p_y - o_y) v_y \ge -\alpha h$：
 
-```c
-#include "alg_cbf.h"
+```cpp
+#include "alg_cbf.hpp"
 
-static ALG_CBF_QP_t chassis_qp;
+static alg::CbfQp chassis_qp;
 
-bool Chassis_CBF_Init(void)
+bool chassisCbfInit()
 {
-    const float u_min[2] = { -3.0f, -3.0f }; /* vx, vy 下限 (m/s) */
-    const float u_max[2] = {  3.0f,  3.0f }; /* vx, vy 上限 (m/s) */
-    return ALG_CBF_QP_Init(&chassis_qp, 2, 4, u_min, u_max,
-                           1000.0f, /* slack_weight */
-                           32U,     /* max_iterations */
-                           1e-4f);  /* tolerance */
+    constexpr float kUMin[2] = { -3.0f, -3.0f }; // vx, vy 下限 (m/s)
+    constexpr float kUMax[2] = {  3.0f,  3.0f }; // vx, vy 上限 (m/s)
+    return chassis_qp.init(2, 4, kUMin, kUMax,
+                           1000.0f, // slack_weight
+                           32U,     // max_iterations
+                           1e-4f);  // tolerance
 }
 
-void Chassis_CBF_Step(const float v_nom[2], float px, float py,
-                      float ox, float oy, float safe_radius, float v_safe[2])
+void chassisCbfStep(const float v_nom[2], float px, float py,
+                    float ox, float oy, float safe_radius, float v_safe[2])
 {
-    const float alpha = 3.0f;
+    constexpr float kAlpha = 3.0f;
     const float dx = px - ox;
     const float dy = py - oy;
     const float h  = dx * dx + dy * dy - safe_radius * safe_radius;
 
-    /* 每周期先清空旧约束，再按当前位姿重新构建线性 CBF 约束 */
-    ALG_CBF_QP_ClearConstraints(&chassis_qp);
+    // 每周期先清空旧约束，再按当前位姿重新构建线性 CBF 约束
+    chassis_qp.clearConstraints();
 
     const float a[2] = { 2.0f * dx, 2.0f * dy };
-    const float b    = -alpha * h;
-    ALG_CBF_QP_AddConstraint(&chassis_qp, a, b);
+    const float b    = -kAlpha * h;
+    chassis_qp.addConstraint(a, b);
 
-    if (ALG_CBF_QP_Solve(&chassis_qp, v_nom))
+    if (chassis_qp.solve(v_nom))
     {
-        v_safe[0] = chassis_qp.out[0];
-        v_safe[1] = chassis_qp.out[1];
+        v_safe[0] = chassis_qp.out(0);
+        v_safe[1] = chassis_qp.out(1);
     }
     else
     {
@@ -168,15 +171,15 @@ void Chassis_CBF_Step(const float v_nom[2], float px, float py,
 1. **先准确辨识 $b_0$（或 $L_g h$）与漂移项 $f_0$**：$b_0$ 估计偏大会导致 CBF 高估刹车能力而冲过边界；工程上宁可略微低估 $|b_0|$（留出 10%～20% 安全裕量）。
 2. **标量二阶极点 $\alpha_1, \alpha_2$ 整定**：
    - 推荐先设 $\alpha_1 = \alpha_2 = \omega_b$（二重实极点，对应临界阻尼，靠近边界时平滑减速无振荡）；
-   - $\omega_b$ 越小越保守（离边界很远就开始减速）；$\omega_b$ 越大越激进，但过大时容易触发执行器饱和导致 `FilterSecondOrder` 返回 `false`。
+   - $\omega_b$ 越小越保守（离边界很远就开始减速）；$\omega_b$ 越大越激进，但过大时容易触发执行器饱和导致 `filterSecondOrder` 返回 `false`。
 3. **QP 的 `slack_weight` 整定**：
    - 先从 `100.0f ~ 1000.0f` 试起；
-   - 权重过小（如 `< 10`）会导致约束被明显“压软”而轻微越界；权重过大（如 `> 1e6`）会让单精度浮点条件数变差、对偶步长变小，建议结合 `qp->converged` 监控收敛情况。
+   - 权重过小（如 `< 10`）会导致约束被明显“压软”而轻微越界；权重过大（如 `> 1e6`）会让单精度浮点条件数变差、对偶步长变小，建议结合 `isConverged()` 监控收敛情况。
 4. **约束归一化**：添加多条不同物理量纲的 QP 约束（如距离约束与功率约束）前，先将各条约束两边除以 $\|\mathbf{a}_i\|_2$ 做单位化，可显著改善 FISTA 与牛顿法的数值条件数。
 
 ### 常见坑点
 
-- **每周期忘记调用 `ALG_CBF_QP_ClearConstraints`**：如果不清空，上一周期的约束会持续残留并迅速填满 `max_constraints`，导致后续 `AddConstraint` 失败并触发安全回零！
-- **把 `a^T u <= b` 直接传入 `AddConstraint`**：本模块约定约束方向为 **`a^T u + delta >= b`**（大于等于）。若推导出的不等式是 $\mathbf{a}^T \mathbf{u} \le b$，务必两边取反传 `(-a, -b)`。
+- **每周期忘记调用 `clearConstraints()`**：如果不清空，上一周期的约束会持续残留并迅速填满 `maxConstraints()`，导致后续 `addConstraint()` 失败并触发安全回零！
+- **把 `a^T u <= b` 直接传入 `addConstraint`**：本模块约定约束方向为 **`a^T u + delta >= b`**（大于等于）。若推导出的不等式是 $\mathbf{a}^T \mathbf{u} \le b$，务必两边取反传 `(-a, -b)`。
 - **速度信号噪声过大导致二阶 CBF 抖振**：二阶 HOCBF 直接依赖速度 $v$（乘以 $\alpha_1 + \alpha_2$），高频噪声会直接映射到输出边界；应对 $v$ 先做适当低通滤波。
 - **忽略离散采样延迟**：CBF 理论基于连续时间推导；若控制周期较大或执行器有通信延迟，应适当收紧 $x_{\min}/x_{\max}$ 留出物理缓冲余量。

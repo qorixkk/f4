@@ -10,13 +10,25 @@
 
 namespace alg {
 
+/**
+ * @brief 构造 One Euro 自适应低通滤波器并初始化参数
+ * @param min_cutoff_hz 静止/低速时的最小截止频率（Hz，> 0）
+ * @param beta          速度敏感系数（>= 0，越大高速响应越快）
+ * @param d_cutoff_hz   导数低通滤波器的截止频率（Hz，> 0）
+ * @param d_t           采样周期（s，> 0）
+ */
 OneEuroFilter::OneEuroFilter(float min_cutoff_hz, float beta, float d_cutoff_hz, float d_t)
 {
     (void)init(min_cutoff_hz, beta, d_cutoff_hz, d_t);
 }
 
+/**
+ * @brief 初始化 One Euro 滤波器参数并预计算导数通道的平滑系数
+ * @return 参数合法且数值有效返回 true
+ */
 bool OneEuroFilter::init(float min_cutoff_hz, float beta, float d_cutoff_hz, float d_t)
 {
+    /* 参数合法性检查 */
     if (isInvalidFloat(min_cutoff_hz) ||
         isInvalidFloat(beta) ||
         isInvalidFloat(d_cutoff_hz) ||
@@ -27,6 +39,7 @@ bool OneEuroFilter::init(float min_cutoff_hz, float beta, float d_cutoff_hz, flo
         return false;
     }
 
+    /* 按一阶后向欧拉低通公式 alpha = 1 / (1 + fs / (2*pi*fc)) 计算平滑系数 */
     const float sampling_hz = 1.0f / d_t;
     const float derivative_alpha =
         1.0f / (1.0f + sampling_hz / (2.0f * kPi * d_cutoff_hz));
@@ -51,6 +64,9 @@ bool OneEuroFilter::init(float min_cutoff_hz, float beta, float d_cutoff_hz, flo
     return true;
 }
 
+/**
+ * @brief 将滤波器状态复位至指定初值（导数估计清零）
+ */
 void OneEuroFilter::reset(float value)
 {
     if (isInvalidFloat(value))
@@ -64,6 +80,9 @@ void OneEuroFilter::reset(float value)
     initialized_ = true;
 }
 
+/**
+ * @brief 写入当前测量值（忽略 NaN/Inf，首拍自动对齐输出）
+ */
 void OneEuroFilter::setNow(float now)
 {
     if (isInvalidFloat(now))
@@ -78,6 +97,13 @@ void OneEuroFilter::setNow(float now)
     }
 }
 
+/**
+ * @brief 执行一拍自适应截止频率滤波计算
+ *
+ * 1. 计算当前变化率并用固定截止频率 d_cutoff_hz 平滑；
+ * 2. 按 fc = min_cutoff + beta * |dx/dt| 动态抬升截止频率，兼顾低速去抖与高速低延迟；
+ * 3. 在局部变量完成更新并通过有限性检查后再原子写回。
+ */
 void OneEuroFilter::calculate()
 {
     if (!initialized_)
@@ -100,6 +126,9 @@ void OneEuroFilter::calculate()
     out_ = next_out;
 }
 
+/**
+ * @brief 写入样本并立即执行一次 One Euro 滤波，返回滤波后输出
+ */
 float OneEuroFilter::update(float now)
 {
     setNow(now);

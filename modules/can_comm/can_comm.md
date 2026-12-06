@@ -1,139 +1,118 @@
-﻿# can_comm
+# CanComm（CAN 多机通信模块）
 
-
-> TODO:
->
-> 1. 对`CANCommGet()`进行修改，使得其可以返回数据是否更新的相关信息。
+`modules/can_comm/can_comm.hpp` / `can_comm.cpp` 提供基于 `bsp::CanDevice` 与 `mod::Daemon` 的 CAN 板间多帧通信封装，定义在 `namespace mod` 下的 `mod::CanComm` 类中。
 
 ## 重要提醒
 
-如果传输过程中出现多次丢包或长度校验不通过，尤其是传输长度较大的时候，请开启CAN的Auto Retransmission，并尝试修改CANComm实例的发送和接受ID（以提高在总线仲裁中的优先级）。
+如果传输过程中出现多次丢包或长度校验不通过（尤其是传输长度较大时），请开启 CAN 的 Auto Retransmission，并尝试修改 `mod::CanComm` 实例的发送和接收 ID（以提高在总线仲裁中的优先级）。
 
-## 总览和封装说明
+## 总览与封装说明
 
-CAN comm是用于CAN多机通信的模块。你不需要关心实现的协议，**只需要传入你想发送/接收的结构体的长度**（通过`sizeof()`获取）即可。单帧发送长度目前限制为60字节，如果需要加长可以在`can_comm.h`中修改`CAN_COMM_MAX_BUFFSIZE`的定义值。注意CAN的负载以及使用此模块的发送频率，否则可能造成堵塞。
+`mod::CanComm` 用于双板/多板 CAN 通信。上层无需关心拆包、组包与校验细节，**只需在配置中传入待发送/接收结构体的字节长度**（通过 `sizeof()` 获取）即可。
+
+- 单次逻辑帧最大有效载荷默认为 `mod::CanComm::kMaxBuffSize`（`60` 字节），包含帧头、长度、CRC8 校验和帧尾后最大原始缓冲为 `kMaxRawBuffSize`（`64` 字节）。
+- 内部自动完成 8 字节 bxCAN 帧分片发送、接收重组、CRC8 校验以及基于 `mod::Daemon` 的离线检测。
+- 支持零动态内存分配：可直接作为成员变量调用 `init()`，也可通过 `registerInstance()` 从静态池（容量 `kMaxCount = 4`）分配。
+- 注意 CAN 总线负载与发送频率，避免总线拥塞。
 
 ## 代码结构
 
-.h中放置的是数据定义和外部接口，以及协议的定义和宏，.c中包含一些私有函数。
+- `can_comm.hpp`：定义 `mod::CanComm` 类、配置结构体 `Config`、协议常量及类型安全访问模板 `getAs<T>()`。
+- `can_comm.cpp`：实现 CAN 分片发送、中断接收状态机 `rxCallback()`、缓冲区复位 `resetRx()` 与离线回调 `lostCallback()`。
 
 ## 外部接口
 
-```c
-CANCommInstance *CANCommInit(CANComm_Init_Config_s* comm_config);
-void CANCommSend(CANCommInstance *instance, uint8_t *data);
-void *CANCommGet(CANCommInstance *instance);
-uint8_t CANCommIsOnline(CANCommInstance *instance);
-```
+```cpp
+namespace mod {
 
-第一个函数将会初始化一个CANComm实例，返回其指针。使用CANComm进行通信的应用应该保存返回的指针。初始化需要传入一个初始化结构体。请在应用初始化的时候调用该函数。推荐的结构体配置方式如下：
+class CanComm {
+public:
+    static constexpr std::size_t kMaxCount   = 4;
+    static constexpr uint8_t kMaxBuffSize    = 60;
+    static constexpr uint8_t kHeader         = 's'; // 0x73
+    static constexpr uint8_t kTail           = 'e'; // 0x65
+    static constexpr uint8_t kOffsetBytes    = 4;
+    static constexpr uint8_t kMaxRawBuffSize = kMaxBuffSize + kOffsetBytes;
 
-```c
-/* 初始化结构体的定义 */
-typedef struct
-{
-    can_instance_config_s can_config;
-    uint8_t send_data_len; //发送数据长度
-    uint8_t recv_data_len; //接收数据长度,两者请用sizeof获取
-} CANComm_Init_Config_s;
+    struct Config {
+        bsp::CanDevice::Config can_config{};
+        uint8_t send_data_len = 0;
+        uint8_t recv_data_len = 0;
+        uint16_t daemon_count = 100;
+    };
 
-CANComm_Init_Config_s cconfig = {
-  .can_config = {
-            .can_handle=&hcan1,
-            .tx_id=0x02,
-            .rx_id=0x03},
-  .send_data_len = sizeof(your_data_structure),
-  .recv_data_len = sizeof(recv_data_structure)
+    bool init(const Config& config);
+    static CanComm* registerInstance(const Config& config);
+
+    void send(const uint8_t* data);
+
+    [[nodiscard]] void* get() noexcept;
+    template <typename T>
+    [[nodiscard]] const T* getAs() noexcept;
+
+    [[nodiscard]] const uint8_t* data() const noexcept;
+    [[nodiscard]] bool isOnline() const noexcept;
+    [[nodiscard]] bool isUpdated() const noexcept;
+    [[nodiscard]] bool isInitialized() const noexcept;
+    [[nodiscard]] uint8_t sendDataLen() const noexcept;
+    [[nodiscard]] uint8_t recvDataLen() const noexcept;
 };
+
+} // namespace mod
 ```
 
-第二个函数将会通过CAN发送一帧数据。这里的“帧”不是CAN的一帧报文，而是你使用的数据。在CANComm初始化的时候，使用sizeof获得你要发送的数据的长度。调用此函数时，将你的数据结构或数据cast成`u8`类型的指针传入即可。==**特别注意，你的结构体需要使用预编译指令`#pragma pack(1)`以及`#pragma pack()`包裹**==，从而进行字节压缩而不进行字节对齐，如：
+### 关键说明
 
-```c
+1. **结构体字节对齐**：跨板传输的结构体必须使用 `#pragma pack(1)` 与 `#pragma pack()` 包裹，避免编译器 padding 导致结构体长度不一致。
+2. **类型安全获取**：推荐使用 `getAs<T>()` 获取解包后的接收数据指针，内部带 `static_assert(sizeof(T) <= kMaxBuffSize)` 编译期检查，并在读取时自动清除更新标志；若只需只读查看而不清除标志，可使用 `data()` 配合 `isUpdated()`。
+
+## 使用范例（C++20）
+
+```cpp
+#include "can_comm.hpp"
+
 #pragma pack(1)
-typedef struct
-{
-    uint8_t aa;
+struct RecvPacket {
+    float aa;
     float bb;
-    double cc;
+    float cc;
     uint16_t dd;
-} some_struct;
-#pragma pack()
-```
-
-只有这样，这个结构体才不会进行padding扩充字节实现字节对齐。你可以尝试一下，如果不使用pack处理，上面的结构体将会占据18个字节以上的空间；开启pack后，会降低至15。更多关于字节对齐的内容，自行查询。
-
-> 后期可能更新字节对齐和内存访问相关的教程。
-
-`CANCommGet()`是获取来自CANComm接收到的数据的接口，返回值为一个void类型指针，你需要通过**强制类型转换**将其变为你设定的接收类型指针，然后就可以访问其数据了。
-
-## 私有函数和变量
-
-```c
-static CANCommInstance *can_comm_instance[MX_CAN_COMM_COUNT] = {NULL};
-static uint8_t idx; 
-static void CANCommResetRx(CANCommInstance *ins);
-static void CANCommRxCallback(can_instance *_instance);
-```
-
-第一个指针数组保存所有的can comm实例，从而在callback中区分不同实例。idx是初始化使用的索引，用于确定每个can comm实例指针存放的位置。
-
-`CANCommResetRx()`在`CANCommRxCallback()`中多次被调用，用于清空接收缓冲区。
-
-`CANCommRxCallback()`是CAN comm初始化can实例时的回调函数，用于can接收中断，进行协议解析。
-
-## 使用范例
-
-例如，这里要发送的数据是一个float，接收的数据是如下的`struct`，**==注意要使用pack==**：
-
-```c
-#pragma pack(1)
-struct test
-{
- float aa;
- float bb;
- float cc;
- uint16_t dd;
 };
 #pragma pack()
-```
 
-初始化时设置如下：
-
-```c
-CANComm_Init_Config_s cconfig = {
-  .can_config = {
-            .can_handle=&hcan1,
-            .tx_id=0x02,
-            .rx_id=0x03},
-  .send_data_len = sizeof(float),
-  .recv_data_len = sizeof(struct test)
+// 1. 配置并注册实例（也可将 mod::CanComm 作为成员变量并调用 comm.init(cfg)）
+mod::CanComm::Config cfg{
+    .can_config = {
+        .can_handle = &hcan1,
+        .tx_id      = 0x02,
+        .rx_id      = 0x03,
+    },
+    .send_data_len = sizeof(float),
+    .recv_data_len = sizeof(RecvPacket),
+    .daemon_count  = 100,
 };
-CANCommInstance* ins = CANCommInit(&cconfig);
+mod::CanComm *comm = mod::CanComm::registerInstance(cfg);
+
+// 2. 发送数据
+float tx_val = 114.514f;
+comm->send(reinterpret_cast<const uint8_t *>(&tx_val));
+
+// 3. 接收数据（类型安全方式）
+if (comm->isOnline() && comm->isUpdated()) {
+    const auto *pkt = comm->getAs<RecvPacket>();
+    // 使用 pkt->aa, pkt->bb ...
+}
 ```
 
-通过`CANCommGet()`并使用强制类型转换获得接收到的数据指针：
+## 通信协议与接收解析流程
 
-```c
-struct test* data_ptr=(struct test*)CANCommGet(ins)
-```
+`mod::CanComm` 的逻辑帧格式如下：
 
-发送通过`CANCommSend()`，建议使用强制类型转换：
+| 帧头 | 数据长度 | 数据载荷 | CRC8 校验 | 帧尾 |
+|---|---|---|---|---|
+| `'s'` (`0x73`) | `0 ~ 255` | 最大 `60` 字节（`kMaxBuffSize`） | `crc8(payload, data_len)` | `'e'` (`0x65`) |
+| 1 byte | 1 byte | n byte | 1 byte | 1 byte |
 
-```c
-float tx=114.514;
-CANCommSend(ins, (uint8_t*)&tx);
-```
+接收解析流程图如下：
 
-## 接收解析流程
-
-CAN comm的通信协议如下：
-
-| 帧头        | 数据长度 | 数据             | crc8校验 | 帧尾        |
-| ----------- | -------- | ---------------- | -------- | ----------- |
-| 's'（0x73） | 0~255    | 最大60（可修改） | 校验码   | 'e'（0x65） |
-| 1-byte      | 1-byte   | n-byte           | 1-byte   | 1-byte      |
-
-接收的流程见代码注释。
-
-流程图如下：![未命名文件](../../.assets/CANcomm.png)
+![CANComm 接收流程图](../../.assets/CANcomm.png)

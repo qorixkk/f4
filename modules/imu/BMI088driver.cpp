@@ -1,3 +1,7 @@
+/**
+ * @file BMI088driver.cpp
+ * @brief BMI088 六轴 IMU 驱动实现，涵盖加速度计/陀螺仪寄存器初始化、零偏标定与数据读取
+ */
 #include "BMI088driver.hpp"
 #include "BMI088reg.hpp"
 #include "bsp_dwt.h"
@@ -10,12 +14,14 @@ namespace mod {
 
 namespace {
 
+/// 寄存器初始化表项（地址、写入值、回读失败错误码）
 struct RegInitEntry {
     uint8_t reg;
     uint8_t value;
     Bmi088Error error;
 };
 
+/// 加速度计初始化寄存器表：上电、进入活动模式、800Hz 正常采样、±6g 量程、INT1 数据就绪中断
 constexpr std::array<RegInitEntry, Bmi088::kWriteAccelRegNum> kAccelInitTable = {{
     {bmi088_reg::kAccPwrCtrl,
      bmi088_reg::kAccEnableAccOn,
@@ -37,6 +43,7 @@ constexpr std::array<RegInitEntry, Bmi088::kWriteAccelRegNum> kAccelInitTable = 
      Bmi088Error::IntMapDataError},
 }};
 
+/// 陀螺仪初始化寄存器表：±2000dps 量程、2000Hz ODR / 230Hz 带宽、正常模式、INT3 数据就绪中断
 constexpr std::array<RegInitEntry, Bmi088::kWriteGyroRegNum> kGyroInitTable = {{
     {bmi088_reg::kGyroRange,
      bmi088_reg::kGyro2000,
@@ -58,14 +65,21 @@ constexpr std::array<RegInitEntry, Bmi088::kWriteGyroRegNum> kGyroInitTable = {{
      Bmi088Error::GyroInt3Int4IoMapError},
 }};
 
+/**
+ * @brief 将高/低字节拼接为 16 位有符号整数
+ */
 inline int16_t combineInt16(uint8_t high, uint8_t low) noexcept
 {
     return static_cast<int16_t>((static_cast<uint16_t>(high) << 8U) | low);
 }
 
+/**
+ * @brief 按 BMI088 11 位补码格式解码片上温度（分辨率 0.125 °C，零点偏移 23 °C）
+ */
 inline float decodeTemp(uint8_t temp_msb, uint8_t temp_lsb) noexcept
 {
     int16_t raw = static_cast<int16_t>((static_cast<uint16_t>(temp_msb) << 3U) | (temp_lsb >> 5U));
+    // 11 位有符号数符号扩展：大于 1023 表示负数
     if (raw > 1023)
     {
         raw -= 2048;
@@ -75,6 +89,9 @@ inline float decodeTemp(uint8_t temp_msb, uint8_t temp_lsb) noexcept
 
 } // namespace
 
+/**
+ * @brief 使用默认片选引脚配置通过 SPI 句柄初始化 BMI088
+ */
 Bmi088Error Bmi088::init(SPI_HandleTypeDef *spi_handle, bool calibrate)
 {
     Bmi088Bus::Config cfg{};
@@ -82,6 +99,9 @@ Bmi088Error Bmi088::init(SPI_HandleTypeDef *spi_handle, bool calibrate)
     return init(cfg, calibrate);
 }
 
+/**
+ * @brief 初始化 BMI088 总线、加速度计与陀螺仪寄存器，并按需执行静止零偏标定
+ */
 Bmi088Error Bmi088::init(const Bmi088Bus::Config &bus_config, bool calibrate)
 {
     bus_.init(bus_config);
@@ -103,6 +123,9 @@ Bmi088Error Bmi088::init(const Bmi088Bus::Config &bus_config, bool calibrate)
     return error;
 }
 
+/**
+ * @brief 应用预置的离线标定参数（当跳过上电标定或标定超时时使用）
+ */
 void Bmi088::applyOfflineCalibration() noexcept
 {
     data_.gyro_offset[0] = kDefaultGxOffset;
@@ -112,6 +135,9 @@ void Bmi088::applyOfflineCalibration() noexcept
     data_.temp_when_cali = 40.0f;
 }
 
+/**
+ * @brief 上电静止零偏与重力模长标定，支持晃动中断重试及 12s 超时回退离线参数
+ */
 void Bmi088::calibrateOffset()
 {
     constexpr uint16_t kCaliTimes = 6000;
@@ -125,6 +151,7 @@ void Bmi088::calibrateOffset()
     const float start_time = bsp::Dwt::getTimelineS();
     do
     {
+        // 超过 12s 仍未完成静止标定则放弃并回退默认离线参数，避免系统无限阻塞
         if (bsp::Dwt::getTimelineS() - start_time > 12.0f)
         {
             applyOfflineCalibration();
@@ -138,6 +165,7 @@ void Bmi088::calibrateOffset()
         data_.gyro_offset[1] = 0.0f;
         data_.gyro_offset[2] = 0.0f;
 
+        // 连续采集 6000 组样本，累计重力模长与三轴陀螺零偏并监测峰峰值波动
         for (uint16_t i = 0; i < kCaliTimes; ++i)
         {
             bus_.accelReadMultiReg(bmi088_reg::kAccelXoutL, buf, 6);
@@ -193,6 +221,7 @@ void Bmi088::calibrateOffset()
                 }
             }
 
+            // 若标定期间检测到明显晃动（重力模长或角速度极差超限），立即打断本轮重来
             g_norm_diff_ = g_norm_max - g_norm_min;
             for (uint8_t j = 0; j < 3; ++j)
             {
@@ -229,22 +258,26 @@ void Bmi088::calibrateOffset()
              std::fabs(data_.gyro_offset[1]) > 0.01f ||
              std::fabs(data_.gyro_offset[2]) > 0.01f);
 
+    // 将实测重力模长归一化至标准重力加速度 9.81 m/s^2
     data_.accel_scale = 9.81f / data_.g_norm;
 }
 
+/**
+ * @brief 复位并初始化 BMI088 加速度计，逐项写入寄存器并回读校验
+ */
 Bmi088Error Bmi088::accelInit()
 {
-    // Check communication
+    // 连续读取两次 CHIP_ID 以切换加速度计至 SPI 模式并建立通信
     uint8_t res = bus_.accelReadReg(bmi088_reg::kAccChipId);
     bsp::Dwt::delay(0.001f);
     res = bus_.accelReadReg(bmi088_reg::kAccChipId);
     bsp::Dwt::delay(0.001f);
 
-    // Accelerometer software reset
+    // 发送软件复位命令并等待芯片重启稳定（80ms）
     bus_.accelWriteReg(bmi088_reg::kAccSoftReset, bmi088_reg::kAccSoftResetValue);
     bsp::Dwt::delay(0.08f);
 
-    // Check communication after reset
+    // 复位后再次读取两次 CHIP_ID 确认通信正常
     res = bus_.accelReadReg(bmi088_reg::kAccChipId);
     bsp::Dwt::delay(0.001f);
     res = bus_.accelReadReg(bmi088_reg::kAccChipId);
@@ -256,6 +289,7 @@ Bmi088Error Bmi088::accelInit()
         return Bmi088Error::NoSensor;
     }
 
+    // 查表写入各配置寄存器并回读校验，汇总错误位掩码
     Bmi088Error error = Bmi088Error::NoError;
     for (const auto &entry : kAccelInitTable)
     {
@@ -274,19 +308,22 @@ Bmi088Error Bmi088::accelInit()
     return error;
 }
 
+/**
+ * @brief 复位并初始化 BMI088 陀螺仪，逐项写入寄存器并回读校验
+ */
 Bmi088Error Bmi088::gyroInit()
 {
-    // Check communication
+    // 读取 CHIP_ID 检查 SPI 通信
     uint8_t res = bus_.gyroReadReg(bmi088_reg::kGyroChipId);
     bsp::Dwt::delay(0.001f);
     res = bus_.gyroReadReg(bmi088_reg::kGyroChipId);
     bsp::Dwt::delay(0.001f);
 
-    // Gyroscope software reset
+    // 发送软件复位命令并等待芯片重启稳定（80ms）
     bus_.gyroWriteReg(bmi088_reg::kGyroSoftReset, bmi088_reg::kGyroSoftResetValue);
     bsp::Dwt::delay(0.08f);
 
-    // Check communication after reset
+    // 复位后校验陀螺仪芯片 ID
     res = bus_.gyroReadReg(bmi088_reg::kGyroChipId);
     bsp::Dwt::delay(0.001f);
     res = bus_.gyroReadReg(bmi088_reg::kGyroChipId);
@@ -298,6 +335,7 @@ Bmi088Error Bmi088::gyroInit()
         return Bmi088Error::NoSensor;
     }
 
+    // 查表写入各配置寄存器并回读校验
     Bmi088Error error = Bmi088Error::NoError;
     for (const auto &entry : kGyroInitTable)
     {
@@ -316,15 +354,20 @@ Bmi088Error Bmi088::gyroInit()
     return error;
 }
 
+/**
+ * @brief 读取最新三轴加速度、三轴角速度及片上温度，并应用标定比例因子与零偏补偿
+ */
 void Bmi088::read()
 {
     uint8_t buf[8] = {};
 
+    // 连续读取加速度计 6 字节数据并应用灵敏度与重力比例因子
     bus_.accelReadMultiReg(bmi088_reg::kAccelXoutL, buf, 6);
     data_.accel[0] = static_cast<float>(combineInt16(buf[1], buf[0])) * accel_sen_ * data_.accel_scale;
     data_.accel[1] = static_cast<float>(combineInt16(buf[3], buf[2])) * accel_sen_ * data_.accel_scale;
     data_.accel[2] = static_cast<float>(combineInt16(buf[5], buf[4])) * accel_sen_ * data_.accel_scale;
 
+    // 从 CHIP_ID 起连续读 8 字节，校验首字节 ID 合法后解析三轴角速度
     bus_.gyroReadMultiReg(bmi088_reg::kGyroChipId, buf, 8);
     if (buf[0] == bmi088_reg::kGyroChipIdValue)
     {
@@ -342,10 +385,14 @@ void Bmi088::read()
         }
     }
 
+    // 读取 2 字节片上温度寄存器并解码为摄氏度
     bus_.accelReadMultiReg(bmi088_reg::kTempM, buf, 2);
     data_.temperature = decodeTemp(buf[0], buf[1]);
 }
 
+/**
+ * @brief 读取传感器数据并拷贝输出至调用方结构体
+ */
 void Bmi088::read(ImuData &out)
 {
     read();

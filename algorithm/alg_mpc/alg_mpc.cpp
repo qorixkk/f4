@@ -11,11 +11,17 @@
 
 namespace alg {
 
+/**
+ * @brief 检查双精度标量是否有限且不超出 float32 表示范围
+ */
 bool Mpc::fitsFloat(double value)
 {
     return std::isfinite(value) && std::fabs(value) <= static_cast<double>(std::numeric_limits<float>::max());
 }
 
+/**
+ * @brief 校验上下界向量全部有限且满足 lower[i] <= upper[i]
+ */
 bool Mpc::validBounds(const float *lower, const float *upper, int dim)
 {
     for (int i = 0; i < dim; ++i)
@@ -28,6 +34,12 @@ bool Mpc::validBounds(const float *lower, const float *upper, int dim)
     return true;
 }
 
+/**
+ * @brief 通过对角缩放后的双精度 Cholesky 分解校验权重矩阵对称正定（或半正定）
+ * @param mat          行主序 dim × dim 权重矩阵
+ * @param dim          矩阵维度
+ * @param semidefinite true 允许半正定（如 Q/P），false 要求严格正定（如 R）
+ */
 bool Mpc::validWeight(const float *mat, int dim, bool semidefinite)
 {
     std::array<std::array<double, kMaxStateDim>, kMaxStateDim> factor{};
@@ -89,11 +101,17 @@ bool Mpc::validWeight(const float *mat, int dim, bool semidefinite)
     return true;
 }
 
+/**
+ * @brief 查询第 idx 维状态是否启用了盒式约束
+ */
 bool Mpc::stateBounded(int idx) const
 {
     return (state_mask_ & (1U << static_cast<uint32_t>(idx))) != 0U;
 }
 
+/**
+ * @brief 检查给定状态向量是否满足所有已启用的状态盒式约束
+ */
 bool Mpc::inStateBox(const float *state) const
 {
     for (int i = 0; i < state_dim_; ++i)
@@ -107,6 +125,9 @@ bool Mpc::inStateBox(const float *state) const
     return true;
 }
 
+/**
+ * @brief 使当前求解结果失效并将控制输出安全置零（限幅在 [u_min, u_max] 内）
+ */
 void Mpc::invalidateResult()
 {
     converged_ = false;
@@ -118,6 +139,9 @@ void Mpc::invalidateResult()
     }
 }
 
+/**
+ * @brief 求解异常时的统一兜底：清空结果并关闭热启动缓存
+ */
 bool Mpc::fail()
 {
     invalidateResult();
@@ -126,6 +150,9 @@ bool Mpc::fail()
     return false;
 }
 
+/**
+ * @brief 初始化 ADMM 的投影变量 (z_u, z_x) 与缩放对偶变量 (y_u, y_x)
+ */
 void Mpc::resetIterates()
 {
     CtrlVec init_u{};
@@ -155,6 +182,14 @@ void Mpc::resetIterates()
     seeded_ = true;
 }
 
+/**
+ * @brief 单步双精度离散代数 Riccati 递推（含 ADMM 二次正则项 rho_x*I 与 rho_u*I）
+ *
+ * 计算：
+ *   H = R + rho_u*I + B^T * P_{k+1} * B，c1 = H^{-1}
+ *   K = H^{-1} * B^T * P_{k+1} * A
+ *   P_k = Q + rho_x*I + A^T * P_{k+1} * A - (B^T * P_{k+1} * A)^T * K
+ */
 bool Mpc::riccatiStep(int nx, int nu,
                       const StateMat &a, const InputMat &b,
                       const StateMat &q, const CtrlMat &r,
@@ -211,6 +246,7 @@ bool Mpc::riccatiStep(int nx, int nu,
         }
     }
 
+    /* 解析求逆 H^{-1}（支持 1 维标量与 2 维对称正定矩阵 Schur 补求逆） */
     const double h00 = hessian[0][0];
     if (!std::isfinite(h00) || h00 <= 0.0)
     {
@@ -274,6 +310,9 @@ bool Mpc::riccatiStep(int nx, int nu,
     return true;
 }
 
+/**
+ * @brief 将双精度 Riccati 单步结果 (H^{-1}, K) 校验并压缩存入 float32 缓存阶段
+ */
 bool Mpc::storeStage(int nx, int nu, const RiccatiWork &work, RiccatiStage &stage)
 {
     for (int i = 0; i < nu; ++i)
@@ -303,6 +342,10 @@ bool Mpc::storeStage(int nx, int nu, const RiccatiWork &work, RiccatiStage &stag
     return true;
 }
 
+/**
+ * @brief 离线预计算有限时域 Riccati 缓存：先迭代求稳态解 P_inf，再从终端权重反向递推并复用稳态前缀
+ * @param split_state 是否对状态引入 ADMM 分裂正则项（cache_[0] 仅输入约束，cache_[1] 含状态约束）
+ */
 bool Mpc::buildCache(int nx, int nu, int horizon,
                      const StateMat &a, const InputMat &b,
                      const StateMat &q, const CtrlMat &r,
@@ -313,6 +356,7 @@ bool Mpc::buildCache(int nx, int nu, int horizon,
     const double rho_u = static_cast<double>(rho);
     std::array<std::array<double, kMaxStateDim>, kMaxStateDim> next_p{};
 
+    /* 1. 迭代求解 DARE 稳态解 P_inf、稳态反馈增益与稳态闭环转移矩阵 (A - B*K)^T */
     RiccatiWork work{};
     bool converged = false;
     for (uint32_t iter = 0; iter < 32768U; ++iter)
@@ -370,6 +414,7 @@ bool Mpc::buildCache(int nx, int nu, int horizon,
         }
     }
 
+    /* 2. 从终端代价 P_N 反向递推时变 Riccati 增益；一旦逼近 P_inf 即记录稳态前缀提前结束 */
     cache.steady_prefix = 0;
     for (int step = horizon - 1; step >= 0; --step)
     {
@@ -403,6 +448,9 @@ bool Mpc::buildCache(int nx, int nu, int horizon,
     return true;
 }
 
+/**
+ * @brief ADMM 线性子问题的反向扫描（Backward Riccati Sweep）：由终端向前递推协态向量 p 与前馈项 d_k
+ */
 bool Mpc::backward(const RiccatiCache &cache, const StateVec &ref_grad, const StateVec &term_grad)
 {
     const int nx = state_dim_;
@@ -497,9 +545,13 @@ bool Mpc::backward(const RiccatiCache &cache, const StateVec &ref_grad, const St
     return true;
 }
 
+/**
+ * @brief ADMM 单分量盒式投影与缩放对偶变量更新，同时累计原始残差与对偶残差无穷范数
+ */
 bool Mpc::project(float value, float lower, float upper, bool bounded,
                   float &projected, float &scaled_dual, float &primal, float &dual) const
 {
+    /* 启用状态分裂时采用过松弛系数 alpha = 1.5 以加速 ADMM 收敛 */
     const float relaxed = (state_mask_ == 0U) ? value : (value + 0.5f * (value - projected));
     const float argument = relaxed + scaled_dual;
     if (!std::isfinite(argument))
@@ -520,6 +572,9 @@ bool Mpc::project(float value, float lower, float upper, bool bounded,
     return std::isfinite(scaled_dual);
 }
 
+/**
+ * @brief 线性离散动力学一步前推：x_next = A * x + B * u
+ */
 void Mpc::stepDynamics(const float *x, const float *u, float *x_next) const
 {
     const int nx = state_dim_;
@@ -540,6 +595,9 @@ void Mpc::stepDynamics(const float *x, const float *u, float *x_next) const
     }
 }
 
+/**
+ * @brief ADMM 前向仿真滚动（Forward Rollout）：计算反馈+前馈控制序列并同步执行 z/y 投影更新
+ */
 bool Mpc::forward(const RiccatiCache &cache, float &primal, float &dual)
 {
     const int nx = state_dim_;
@@ -599,6 +657,12 @@ bool Mpc::forward(const RiccatiCache &cache, float &primal, float &dual)
     return true;
 }
 
+/**
+ * @brief 单步输入几何修复器：将越界控制量投影到满足输入盒约束与下一步状态盒约束的凸多面体边界
+ *
+ * 针对 nu <= 2 的低维控制空间，枚举所有半平面约束（输入上下界 + 一步状态线性约束），
+ * 求名义输入在可行多面体各边上的最近投影点；首次尝试附带微小安全裕度以抵消 float32 舍入误差。
+ */
 Mpc::PlanResult Mpc::repairInput(const float *base, const float *nominal,
                                  float *corrected, float *state_out) const
 {
@@ -799,6 +863,9 @@ Mpc::PlanResult Mpc::repairInput(const float *base, const float *nominal,
     return PlanResult::Infeasible;
 }
 
+/**
+ * @brief 按指定候选来源（ADMM 解 / 上一拍移位计划 / 稳态反馈）前推整条预测轨迹并在必要时逐拍修复
+ */
 Mpc::PlanResult Mpc::buildPlan(const RiccatiCache &cache, PlanSource plan)
 {
     const int nx = state_dim_;
@@ -904,6 +971,9 @@ Mpc::PlanResult Mpc::buildPlan(const RiccatiCache &cache, PlanSource plan)
     return PlanResult::Valid;
 }
 
+/**
+ * @brief 将可行基线计划 feedforward_ 与 ADMM 计划 projected_u_ 按比例 fraction 凸组合
+ */
 void Mpc::blendInput(int step, float fraction, float *out_u) const
 {
     const auto s = static_cast<size_t>(step);
@@ -916,6 +986,9 @@ void Mpc::blendInput(int step, float fraction, float *out_u) const
     }
 }
 
+/**
+ * @brief 在已验证可行的备用计划与 ADMM 计划之间求最大可行凸组合步长，尽量贴近 ADMM 最优解
+ */
 bool Mpc::approachAdmmPlan()
 {
     const int nx = state_dim_;
@@ -1005,6 +1078,9 @@ bool Mpc::approachAdmmPlan()
     return true;
 }
 
+/**
+ * @brief 预测轨迹可行性认证：按 ADMM -> 上拍移位计划 -> 稳态反馈 的优先级确保最终轨迹严格满足约束
+ */
 bool Mpc::certifyPrediction(const RiccatiCache &cache)
 {
     PlanResult result = buildPlan(cache, PlanSource::Admm);
@@ -1038,11 +1114,18 @@ bool Mpc::certifyPrediction(const RiccatiCache &cache)
     return true;
 }
 
+/**
+ * @brief 构造定长线性 MPC 控制器并构建离线 Riccati 缓存
+ */
 Mpc::Mpc(const Config &cfg)
 {
     init(cfg);
 }
 
+/**
+ * @brief 初始化 MPC 模型矩阵 (A, B)、权重矩阵 (Q, R, P)、输入限幅及双套 Riccati 缓存
+ * @return 参数全部合法且 Riccati 迭代收敛返回 true
+ */
 bool Mpc::init(const Config &cfg)
 {
     if (cfg.a == nullptr || cfg.b == nullptr || cfg.q == nullptr || cfg.r == nullptr ||
@@ -1107,6 +1190,7 @@ bool Mpc::init(const Config &cfg)
         u_max_[ii] = cfg.u_max[i];
     }
 
+    /* 预计算两套缓存：cache_[0] 仅含输入分裂（无状态约束），cache_[1] 同时含状态与输入分裂 */
     if (!buildCache(nx, nu, N, a_, b_, q_, r_mat, p_, cfg.rho, false, cache_[0]) ||
         !buildCache(nx, nu, N, a_, b_, q_, r_mat, p_, cfg.rho, true, cache_[1]))
     {
@@ -1124,6 +1208,9 @@ bool Mpc::init(const Config &cfg)
     return true;
 }
 
+/**
+ * @brief 运行时更新控制输入盒式约束 [u_min, u_max] 并重置热启动
+ */
 bool Mpc::setInputBounds(const float *u_min, const float *u_max)
 {
     if (!initialized_ || u_min == nullptr || u_max == nullptr ||
@@ -1141,6 +1228,9 @@ bool Mpc::setInputBounds(const float *u_min, const float *u_max)
     return true;
 }
 
+/**
+ * @brief 运行时配置状态盒式约束 [x_min, x_max] 及启用掩码 mask（bit i 对应第 i 维状态）
+ */
 bool Mpc::setStateBounds(const float *x_min, const float *x_max, uint32_t mask)
 {
     if (!initialized_ || x_min == nullptr || x_max == nullptr)
@@ -1163,6 +1253,9 @@ bool Mpc::setStateBounds(const float *x_min, const float *x_max, uint32_t mask)
     return true;
 }
 
+/**
+ * @brief 设置当前系统状态测量值 x_now
+ */
 void Mpc::setNow(const float *x_now)
 {
     if (!initialized_ || x_now == nullptr)
@@ -1175,6 +1268,9 @@ void Mpc::setNow(const float *x_now)
     }
 }
 
+/**
+ * @brief 设置目标参考状态向量 x_ref
+ */
 void Mpc::setRef(const float *x_ref)
 {
     if (!initialized_ || x_ref == nullptr)
@@ -1187,6 +1283,9 @@ void Mpc::setRef(const float *x_ref)
     }
 }
 
+/**
+ * @brief 清除热启动缓存与上一次求解结果
+ */
 void Mpc::resetWarmStart()
 {
     invalidateResult();
@@ -1195,6 +1294,15 @@ void Mpc::resetWarmStart()
     previous_plan_valid_ = false;
 }
 
+/**
+ * @brief 执行一拍在线 MPC 滚动时域优化求解
+ *
+ * 求解步骤：
+ *   1. 计算参考跟踪线性项 -Q*x_ref 与 -P*x_ref；
+ *   2. 交替执行 Riccati 反向扫描与前向滚动投影（ADMM 主循环）直至残差收敛或达迭代上限；
+ *   3. 调用 certifyPrediction() 认证整条预测轨迹满足硬约束，取首拍控制量输出；
+ *   4. 若开启热启动，将优化序列左移一拍作为下一控制周期初值。
+ */
 bool Mpc::calculate()
 {
     converged_ = false;
@@ -1278,6 +1386,9 @@ bool Mpc::calculate()
     return true;
 }
 
+/**
+ * @brief 读取最近一次成功求解的第 step 步（1 <= step <= horizon）预测状态向量
+ */
 bool Mpc::getPredictedState(int step, float *state_out) const
 {
     if (state_out == nullptr || !prediction_valid_ || step < 1 || step > horizon_)

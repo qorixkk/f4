@@ -37,6 +37,12 @@ constexpr std::array<uint8_t, 256> kSht75CrcTable = {
 
 } // namespace
 
+/**
+ * @brief 计算字节序列的 CRC-8 校验值（初始值 kStart8）
+ * @param input_str 输入数据缓冲区指针（允许为 nullptr，此时返回初始值）
+ * @param num_bytes 输入字节数
+ * @return 计算得到的 8 位 CRC 校验值
+ */
 uint8_t crc8(const uint8_t *input_str, uint16_t num_bytes)
 {
     uint8_t crc = kStart8;
@@ -50,6 +56,12 @@ uint8_t crc8(const uint8_t *input_str, uint16_t num_bytes)
     return crc;
 }
 
+/**
+ * @brief 单字节流式增量更新 CRC-8 校验值
+ * @param crc 上一字节累积的 CRC 值
+ * @param val 本次输入的新字节
+ * @return 更新后的 CRC-8 值
+ */
 uint8_t updateCrc8(uint8_t crc, uint8_t val)
 {
     return kSht75CrcTable[val ^ crc];

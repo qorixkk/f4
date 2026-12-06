@@ -10,6 +10,9 @@
 
 namespace alg {
 
+/**
+ * @brief 将控制输出安全置零并投影到 [u_min_, u_max_] 范围内
+ */
 void Lqr::setZeroOut()
 {
     for (int i = 0; i < control_dim_; ++i)
@@ -19,15 +22,23 @@ void Lqr::setZeroOut()
     }
 }
 
+/**
+ * @brief 构造定长全状态反馈 LQR 控制器并初始化反馈矩阵与输出限幅
+ */
 Lqr::Lqr(int state_dim, int control_dim,
          const float *gain_k, const float *u_min, const float *u_max)
 {
     init(state_dim, control_dim, gain_k, u_min, u_max);
 }
 
+/**
+ * @brief 初始化 LQR 状态/控制维度、行主序反馈增益矩阵 K（control_dim × state_dim）及输出上下限
+ * @return 参数全部合法返回 true
+ */
 bool Lqr::init(int state_dim, int control_dim,
                const float *gain_k, const float *u_min, const float *u_max)
 {
+    /* 维度、空指针与数值有限性校验 */
     if (gain_k == nullptr || u_min == nullptr || u_max == nullptr ||
         state_dim <= 0 || state_dim > kMaxStateDim ||
         control_dim <= 0 || control_dim > kMaxCtrlDim)
@@ -53,6 +64,7 @@ bool Lqr::init(int state_dim, int control_dim,
         return false;
     }
 
+    /* 清空内部缓冲并写入新配置 */
     k_.fill(0.0f);
     x_ref_.fill(0.0f);
     x_now_.fill(0.0f);
@@ -79,6 +91,9 @@ bool Lqr::init(int state_dim, int control_dim,
     return true;
 }
 
+/**
+ * @brief 运行时热更新反馈增益矩阵 K（常用于增益调度/变工况 LQR）
+ */
 bool Lqr::setGain(const float *gain_k)
 {
     if (!initialized_ || gain_k == nullptr)
@@ -97,6 +112,9 @@ bool Lqr::setGain(const float *gain_k)
     return true;
 }
 
+/**
+ * @brief 设置期望状态参考向量 x_ref
+ */
 void Lqr::setRef(const float *x_ref)
 {
     if (!initialized_ || x_ref == nullptr)
@@ -109,6 +127,9 @@ void Lqr::setRef(const float *x_ref)
     }
 }
 
+/**
+ * @brief 设置当前测量状态向量 x_now
+ */
 void Lqr::setNow(const float *x_now)
 {
     if (!initialized_ || x_now == nullptr)
@@ -121,6 +142,10 @@ void Lqr::setNow(const float *x_now)
     }
 }
 
+/**
+ * @brief 计算全状态反馈控制量 u = clamp(K * (x_ref - x_now), u_min, u_max)
+ * @return 计算有效返回 true；若状态误差或乘积出现 NaN/Inf 则安全置零并返回 false
+ */
 bool Lqr::calculate()
 {
     if (!initialized_)
@@ -128,6 +153,7 @@ bool Lqr::calculate()
         return false;
     }
 
+    /* 1. 计算状态误差向量并做有限性保护 */
     std::array<float, kMaxStateDim> err{};
     for (int j = 0; j < state_dim_; ++j)
     {
@@ -140,6 +166,7 @@ bool Lqr::calculate()
         }
     }
 
+    /* 2. 矩阵向量乘 u = K * err 并逐通道饱和限幅 */
     for (int i = 0; i < control_dim_; ++i)
     {
         float sum = 0.0f;

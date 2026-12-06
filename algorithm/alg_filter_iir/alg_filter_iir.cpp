@@ -20,11 +20,19 @@ namespace alg {
 
 /* ======================= 一阶 IIR 低通 ======================= */
 
+/**
+ * @brief 构造一阶 IIR 低通滤波器并按截止频率与采样频率初始化
+ */
 IirFirstOrder::IirFirstOrder(float cutoff_hz, float sample_hz)
 {
     init(cutoff_hz, sample_hz);
 }
 
+/**
+ * @brief 初始化一阶 IIR 低通滤波器系数
+ * @param cutoff_hz 截止频率（Hz）
+ * @param sample_hz 采样频率（Hz）
+ */
 void IirFirstOrder::init(float cutoff_hz, float sample_hz)
 {
     if (isInvalidFloat(cutoff_hz) || isInvalidFloat(sample_hz) ||
@@ -46,6 +54,9 @@ void IirFirstOrder::init(float cutoff_hz, float sample_hz)
     initialized_ = false;
 }
 
+/**
+ * @brief 将滤波器历史输出复位为指定初值
+ */
 void IirFirstOrder::reset(float value)
 {
     now_ = value;
@@ -53,6 +64,9 @@ void IirFirstOrder::reset(float value)
     initialized_ = true;
 }
 
+/**
+ * @brief 写入当前样本（自动忽略 NaN/Inf，首拍有效样本自动对齐输出）
+ */
 void IirFirstOrder::setNow(float now)
 {
     if (isInvalidFloat(now))
@@ -67,6 +81,9 @@ void IirFirstOrder::setNow(float now)
     }
 }
 
+/**
+ * @brief 执行一拍一阶指数平滑递推：y[k] = y[k-1] + alpha * (x[k] - y[k-1])
+ */
 void IirFirstOrder::calculate()
 {
     if (!initialized_)
@@ -76,6 +93,9 @@ void IirFirstOrder::calculate()
     out_ += alpha_ * (now_ - out_);
 }
 
+/**
+ * @brief 写入样本并立即计算返回滤波输出
+ */
 float IirFirstOrder::update(float now)
 {
     setNow(now);
@@ -85,11 +105,20 @@ float IirFirstOrder::update(float now)
 
 /* ======================= 二阶 IIR 陷波 ======================= */
 
+/**
+ * @brief 构造二阶 IIR 陷波滤波器并初始化 RBJ Biquad 系数
+ */
 IirNotch::IirNotch(float center_hz, float sample_hz, float quality_factor)
 {
     init(center_hz, sample_hz, quality_factor);
 }
 
+/**
+ * @brief 初始化二阶陷波滤波器系数（参数非法时退化为全通直通）
+ * @param center_hz      陷波中心频率（Hz）
+ * @param sample_hz      采样频率（Hz）
+ * @param quality_factor 品质因数 Q（越大陷波带宽越窄）
+ */
 void IirNotch::init(float center_hz, float sample_hz, float quality_factor)
 {
     /* 默认设为直通系数，参数不合法时直接保持安全直通 */
@@ -131,6 +160,9 @@ void IirNotch::init(float center_hz, float sample_hz, float quality_factor)
     initialized_ = false;
 }
 
+/**
+ * @brief 将二阶陷波器延时线全部填充为指定稳态值
+ */
 void IirNotch::reset(float value)
 {
     now_ = value;
@@ -142,6 +174,9 @@ void IirNotch::reset(float value)
     initialized_ = true;
 }
 
+/**
+ * @brief 写入当前输入样本（屏蔽 NaN/Inf，首拍自动初始化延时线）
+ */
 void IirNotch::setNow(float now)
 {
     if (isInvalidFloat(now))
@@ -155,6 +190,9 @@ void IirNotch::setNow(float now)
     }
 }
 
+/**
+ * @brief 执行一拍二阶直接 I 型差分方程递推
+ */
 void IirNotch::calculate()
 {
     if (!initialized_)
@@ -179,6 +217,9 @@ void IirNotch::calculate()
     out_ = output;
 }
 
+/**
+ * @brief 写入样本并立即执行二阶陷波滤波
+ */
 float IirNotch::update(float now)
 {
     setNow(now);
@@ -188,11 +229,20 @@ float IirNotch::update(float now)
 
 /* ======================= 二阶 IIR 低通 ======================= */
 
+/**
+ * @brief 构造二阶 IIR 低通滤波器并初始化 RBJ Biquad 系数
+ */
 IirLpf2::IirLpf2(float cutoff_hz, float sample_hz, float quality_factor)
 {
     init(cutoff_hz, sample_hz, quality_factor);
 }
 
+/**
+ * @brief 初始化二阶低通滤波器系数（参数非法时退化为全通直通）
+ * @param cutoff_hz      截止频率（Hz）
+ * @param sample_hz      采样频率（Hz）
+ * @param quality_factor 品质因数 Q（0.7071 对应巴特沃斯最平坦响应）
+ */
 void IirLpf2::init(float cutoff_hz, float sample_hz, float quality_factor)
 {
     /* 默认设为直通系数，参数不合法时直接保持安全直通 */
@@ -237,6 +287,9 @@ void IirLpf2::init(float cutoff_hz, float sample_hz, float quality_factor)
     initialized_ = false;
 }
 
+/**
+ * @brief 将二阶低通滤波器延时线全部复位为指定稳态值
+ */
 void IirLpf2::reset(float value)
 {
     now_ = value;
@@ -248,6 +301,9 @@ void IirLpf2::reset(float value)
     initialized_ = true;
 }
 
+/**
+ * @brief 写入当前输入样本（屏蔽 NaN/Inf，首拍自动初始化延时线）
+ */
 void IirLpf2::setNow(float now)
 {
     if (isInvalidFloat(now))
@@ -261,6 +317,9 @@ void IirLpf2::setNow(float now)
     }
 }
 
+/**
+ * @brief 执行一拍二阶低通直接 I 型差分方程递推
+ */
 void IirLpf2::calculate()
 {
     if (!initialized_)
@@ -285,6 +344,9 @@ void IirLpf2::calculate()
     out_ = output;
 }
 
+/**
+ * @brief 写入样本并立即执行二阶低通滤波
+ */
 float IirLpf2::update(float now)
 {
     setNow(now);

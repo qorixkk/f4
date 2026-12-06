@@ -8,13 +8,27 @@
 
 namespace alg {
 
+/**
+ * @brief 构造滑模控制器并初始化滑模面、趋近律与控制增益参数
+ * @param lambda   线性滑模面系数（> 0，决定误差指数收敛速率）
+ * @param k        指数趋近律系数（>= 0，为 0 时退化为纯等速趋近）
+ * @param eta      等速切换趋近增益（> 0，用于克服有界未知扰动）
+ * @param boundary 饱和边界层厚度（> 0，越大抖振越小但稳态误差略增）
+ * @param gain     对象控制输入增益 b（非零）
+ * @param out_max  输出对称限幅（>= 0，0 表示不限幅）
+ */
 Smc::Smc(float lambda, float k, float eta, float boundary, float gain, float out_max)
 {
     init(lambda, k, eta, boundary, gain, out_max);
 }
 
+/**
+ * @brief 初始化滑模控制器参数并清零内部状态
+ * @return 全部参数合法且 1/gain 有限返回 true
+ */
 bool Smc::init(float lambda, float k, float eta, float boundary, float gain, float out_max)
 {
+    /* 参数合法性与范围校验 */
     if (isInvalidFloat(lambda) ||
         isInvalidFloat(k) ||
         isInvalidFloat(eta) ||
@@ -52,6 +66,9 @@ bool Smc::init(float lambda, float k, float eta, float boundary, float gain, flo
     return true;
 }
 
+/**
+ * @brief 运行时更新对象控制增益 b 及其倒数 1/b（忽略零或非法浮点）
+ */
 void Smc::setGain(float gain)
 {
     if (gain == 0.0f || isInvalidFloat(gain))
@@ -67,6 +84,9 @@ void Smc::setGain(float gain)
     gain_inv_ = gain_inv;
 }
 
+/**
+ * @brief 设置期望轨迹位置、速度与加速度前馈
+ */
 void Smc::setTarget(float target, float target_dot, float target_ddot)
 {
     target_ = target;
@@ -74,17 +94,26 @@ void Smc::setTarget(float target, float target_dot, float target_ddot)
     target_ddot_ = target_ddot;
 }
 
+/**
+ * @brief 设置当前系统位置与速度反馈
+ */
 void Smc::setNow(float now, float now_dot)
 {
     now_ = now;
     now_dot_ = now_dot;
 }
 
+/**
+ * @brief 设置已知动力学漂移项 f(x)（用于等效控制补偿）
+ */
 void Smc::setModel(float model)
 {
     model_ = model;
 }
 
+/**
+ * @brief 执行一拍滑模控制律计算并返回限幅后的控制输入
+ */
 float Smc::calculate()
 {
     /* 1. 计算跟踪误差与线性滑模面 s = e' + lambda * e */

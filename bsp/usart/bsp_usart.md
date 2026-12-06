@@ -1,79 +1,138 @@
-﻿# bsp_usart
+# bsp_usart
 
+> TODO：后续可按需增加软件发送队列，解决短时间内连续调用 `send()` 时的忙冲突问题；目前调用方可在非阻塞发送前通过 `isReady()` 检查发送通道状态。
 
-> TODO: 增加发送队列以解决短时间内调用`USARTSend()`发生丢包的问题,目前仅支持DMA。还需要提供阻塞和IT模式以供选择，参考bspiic和spi进行实现。
-> 可以直接在发送函数的参数列表添加发送模式选择,或增加instance成员变量,并提供设置模式接口,两者各有优劣
+## 文件组成
 
-## 使用说明
+- `bsp/usart/bsp_usart.hpp`：`bsp::UsartDevice` 类、`TransferMode` 枚举与 `Config` 结构体定义。
+- `bsp/usart/bsp_usart.cpp`：静态注册表、乒乓双缓冲 DMA+IDLE 接收、任务上下文异步错误恢复与 `extern "C"` HAL 回调分发。
 
-若你需要构建新的基于串口的module，首先需要拥有一个`usart_instance`的指针用于操作串口对象。
+## 设计特性
 
-需要在串口实例下设定接收的数据包的长度，实例对应的串口硬件（通过`UART_HandleTypeDef`指定，如`&huart1`），解析接收数据对应的回调函数这三个参数。然后，调用`USARTRegister()`并传入配置好的`usart_instance`指针即可。
+- **零动态内存分配**：支持两种注册方式：
+  1. **推荐**：将 `bsp::UsartDevice` 作为模块类的成员变量或静态对象，调用 `init(const Config&)` 登记到静态注册表 `s_instances_[kMaxDeviceCount]`（最大 `kMaxDeviceCount = 3`，对应 C 板最多 3 个串口）。
+  2. **静态对象池**：调用 `UsartDevice::registerInstance(const Config&)` 从内部静态池 `s_pool[kMaxDeviceCount]` 分配并初始化。
+- **乒乓双缓冲 DMA + IDLE 接收**：
+  - 每个实例内置两块定长接收缓冲 `rx_buff_0_[kRxBuffLimit]` 与 `rx_buff_1_[kRxBuffLimit]`（`kRxBuffLimit = 256` 字节）。
+  - 触发 IDLE 或 DMA 接收完成事件时，先将刚收满的缓冲指针赋给 `recv_buff_`（通过 `rxBuff()` 访问），并立即将 DMA 切换到另一块缓冲重新启动 `HAL_UARTEx_ReceiveToIdle_DMA`（同时关闭半传输中断 `DMA_IT_HT`），再调用上层解析回调。这样彻底消除了解包期间的接收盲窗，也避免新数据覆盖正在解析的帧。
+- **任务上下文异步错误恢复**：
+  - 发生串口错误（ORE/FE/NE/PE 等）时，`HAL_UART_ErrorCallback` 仅在 ISR 中置位 `rx_restart_pending_` 并累加 `rx_error_count_`，避免在中断中做耗时的 `HAL_UART_AbortReceive`。
+  - 由周期任务（10 ~ 100 Hz）调用 `bsp::UsartDevice::recoverTask()` 在任务上下文安全中止并重启接收，同时维护 `rxErrorCount()`、`rxRestartCount()`、`rxRestartFailureCount()` 诊断计数。
+- **多模式发送**：支持 `TransferMode::Blocking`（超时 100 ms）、`TransferMode::Interrupt`、`TransferMode::Dma`（若未配置 `hdmatx` 自动降级为阻塞发送）。
 
-若要发送数据，调用`USARTSend()`。注意buffsize务必小于你创建的buff的大小，否则造成指针越界后果未知。
+## 类定义与接口
 
-串口硬件收到数据时，会将其存入`usart_instance.recv_buff[]`中，当收到完整一包数据，会调用设定的回调函数`module_callback`（即你注册时提供的解析函数）。在此函数中，你可以通过`usart_instance.recv_buff[]`访问串口收到的数据。
+```cpp
+namespace bsp {
 
-## 代码结构
+class UsartDevice {
+public:
+    static constexpr uint8_t kMaxDeviceCount = 3;
+    static constexpr uint16_t kRxBuffLimit   = 256;
 
-.h文件内包括了外部接口和类型定义,以及模块对应的宏。c文件内为私有函数和外部接口的定义。
+    enum class TransferMode : uint8_t {
+        None = 0,
+        Blocking,
+        Interrupt,
+        Dma,
+    };
 
-## 类型定义
+    using Callback       = void (*)(void);
+    using DeviceCallback = void (*)(UsartDevice*);
 
-```c
-#define DEVICE_USART_CNT 3     // C板至多分配3个串口
-#define USART_RXBUFF_LIMIT 128 // if your protocol needs bigger buff, modify here
+    struct Config {
+        uint16_t recv_buff_size          = 0;       // 单帧最大接收长度（<= kRxBuffLimit）
+        UART_HandleTypeDef* usart_handle = nullptr; // 如 &huart1 / &huart3 / &huart6
+        Callback callback                = nullptr; // 无参接收回调（兼容旧写法）
+        DeviceCallback device_callback   = nullptr; // 带 UsartDevice* 参数的接收回调（推荐）
+        void* owner                      = nullptr; // 所属模块对象指针
+    };
 
-typedef void (*usart_module_callback)();
+    bool init(const Config& config);
+    static UsartDevice* registerInstance(const Config& config);
 
-/* usart_instance struct,each app would have one instance */
-typedef struct
-{
-    uint8_t recv_buff[USART_RXBUFF_LIMIT]; // 预先定义的最大buff大小,如果太小请修改USART_RXBUFF_LIMIT
-    uint8_t recv_buff_size;                // 模块接收一包数据的大小
-    UART_HandleTypeDef *usart_handle;      // 实例对应的usart_handle
-    usart_module_callback module_callback; // 解析收到的数据的回调函数
-} usart_instance;
+    void serviceInit();
+    void send(const uint8_t* send_buf, uint16_t send_size, TransferMode mode) const;
+    [[nodiscard]] bool isReady() const;
+
+    [[nodiscard]] uint8_t* rxBuff() noexcept;
+    [[nodiscard]] const uint8_t* rxBuff() const noexcept;
+    [[nodiscard]] uint16_t rxSize() const noexcept;
+    [[nodiscard]] uint16_t rxLen() const noexcept;
+    [[nodiscard]] UART_HandleTypeDef* handle() const noexcept;
+    [[nodiscard]] void* owner() const noexcept;
+    [[nodiscard]] bool isInitialized() const noexcept;
+
+    [[nodiscard]] uint32_t rxErrorCount() const noexcept;
+    [[nodiscard]] uint32_t rxRestartCount() const noexcept;
+    [[nodiscard]] uint32_t rxRestartFailureCount() const noexcept;
+
+    void setCallback(Callback cb) noexcept;
+    void setDeviceCallback(DeviceCallback cb) noexcept;
+    void setOwner(void* owner) noexcept;
+
+    static void recoverTask(); // 任务上下文错误恢复入口（建议 10~100 Hz 调用）
+
+    // 由 extern "C" HAL 回调调用的静态分发入口
+    static void handleRxEventCallback(UART_HandleTypeDef* huart, uint16_t size);
+    static void handleErrorCallback(UART_HandleTypeDef* huart);
+};
+
+} // namespace bsp
 ```
 
-- `DEVICE_USART_CNT`是开发板上可用的串口数量。
+## `extern "C"` HAL 回调分发
 
-- `USART_RXBUFF_LIMIT`是串口单次接收的数据长度上限，暂时设为128，如果需要更大的buffer容量，修改该值。
+`bsp_usart.cpp` 重写了以下 2 个 HAL 弱定义回调：
 
-- `usart_module_callback()`是模块提供给串口接收中断回调函数使用的协议解析函数指针。对于每个需要串口的模块，需要定义一个这样的函数用于解包数据。
+- `HAL_UARTEx_RxEventCallback(UART_HandleTypeDef* huart, uint16_t Size)` → `bsp::UsartDevice::handleRxEventCallback(huart, Size)`
+- `HAL_UART_ErrorCallback(UART_HandleTypeDef* huart)` → `bsp::UsartDevice::handleErrorCallback(huart)`
 
-- 每定义一个`usart_instance`，就代表一个串口的**实例**（对象）。一个串口实例内有接收buffer，单个数据包的大小，该串口对应的`HAL handle`（代表其使用的串口硬件具体是哪一个）以及用于解包数据的回调函数。
+回调执行完成后，若已注册 `callback_` 或 `device_callback_`，会自动将本次已解析的 `ready_buff` 前 `size` 字节清零，防止残留旧数据影响下次解包。
 
+## C++20 使用示例
 
-## 外部接口
+```cpp
+#include "bsp_usart.hpp"
 
-```c
-void USARTRegister(usart_instance *_instance);
-void USARTSend(usart_instance *_instance, uint8_t *send_buf, uint16_t send_size);
+class RefereeLink {
+public:
+    void init() {
+        usart_.init(bsp::UsartDevice::Config{
+            .recv_buff_size  = 128,
+            .usart_handle    = &huart6,
+            .device_callback = &RefereeLink::onRxFrame,
+            .owner           = this,
+        });
+    }
+
+    bool sendFrame(const uint8_t* data, uint16_t len) {
+        if (!usart_.isReady()) {
+            return false;
+        }
+        usart_.send(data, len, bsp::UsartDevice::TransferMode::Dma);
+        return true;
+    }
+
+private:
+    static void onRxFrame(bsp::UsartDevice* dev) {
+        auto* self = static_cast<RefereeLink*>(dev->owner());
+        self->parse(dev->rxBuff(), dev->rxLen());
+    }
+
+    void parse(const uint8_t* buf, uint16_t len);
+    bsp::UsartDevice usart_{};
+};
+
+// 在周期性守护任务（10~100 Hz）中调用：
+void DaemonTick() {
+    bsp::UsartDevice::recoverTask();
+}
 ```
 
-- `USARTRegister`是用于初始化串口对象的接口，module层的模块对象（也应当为一个结构体）内要包含一个`usart_instance`。
+## 注意事项
 
-  **在调用该函数之前，需要先对其成员变量`*usart_handle`,`module_callback()`以及`recv_buff_size`进行赋值。**
-
-- `USARTSend()`是通过模块通过其拥有的串口对象发送数据的接口，调用时传入的参数为串口实例指针，发送缓存以及此次要发送的数据长度（8-bit\*n)。
-
-## 私有函数和变量
-
-在.c文件内设为static的函数和变量
-
-```c
-static usart_instance *instance[DEVICE_USART_CNT];
-```
-
-这是bsp层管理所有串口实例的入口。
-
-```c
-static void USARTServiceInit(usart_instance *_instance)
-void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
-void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
-```
-
-- `USARTServiceInit()`会被`USARTRegister()`调用，开启接收中断
-
-- `HAL_UARTEx_RxEventCallback()`和`HAL_UART_ErrorCallback()`都是对HAL的回调函数的重定义（原本的callback是`__week`修饰的弱定义），前者在发生**IDLE中断**或**单次DMA传输中断**后会被调用（说明收到了完整的一包数据），随后在里面根据中断来源，调用拥有产生了该中断的模块的协议解析函数进行数据解包；后者在串口传输出错的时候会被调用，重新开启接收。
+- 使用 `TransferMode::Interrupt` 或 `TransferMode::Dma` 发送前，请先调用 `isReady()` 确认 UART 与 TX DMA 均处于空闲状态，且发送缓冲区在传输完成前不能被释放或覆写（切勿传入短生命周期的局部变量缓冲给异步发送）。
+- 接收侧依赖 DMA + IDLE 中断，CubeMX 中必须为对应 USART 开启 RX DMA 通道及 USART 全局中断。
+- 同一 `UART_HandleTypeDef*` 不可重复注册，注册数量上限为 `kMaxDeviceCount`（3），超限或重复注册会打印 `LOGERROR` 并进入死循环。
+- 若单帧协议长度超过 `kRxBuffLimit`（256 字节），请先增大 `bsp_usart.hpp` 中的 `kRxBuffLimit`。

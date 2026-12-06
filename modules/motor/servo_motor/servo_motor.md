@@ -1,22 +1,93 @@
-﻿##舵机的使用
+# ServoMotor（总线舵机与 PWM 舵机驱动模块）
 
+`modules/motor/servo_motor/servo_motor.hpp` / `servo_motor.cpp` 定义在 `namespace mod` 下的 `mod::ServoMotor` 类中，同时支持 **串口总线舵机（`ServoType::Bus`）** 与 **PWM 舵机（`ServoType::Pwm`）**，采用静态对象池管理（容量 `kMaxCount = 7`），零动态内存分配。
 
-> todo: 角度设置等需要规范化
-### 舵机基础知识
+## 核心类型与接口
 
-已最常见的SG90舵机为例，SG90舵机要求工作在频率为50HZ——周期为20ms的PWM波，且对应信号的高低电平在0.5ms - 2.5ms之间，对应的舵机转动角度如下表所示（当然也可以按照这个线性的对应关系去达到转动自己想要的角度，如想要转动60°，则高电平脉宽为大概为1.2ms，具体能不能转到特定的角度还和舵机的精度有关）
+- **头文件**：`#include "servo_motor.hpp"`
+- **协议常量（总线舵机）**：`kFrameFirst = 0x55`、`kFrameSecond = 0x55`、`kMoveCmd = 0x03`、`kUnloadCmd = 0x14`、`kPosReadCmd = 0x15`
 
->0.5ms-------------0度； 2.5%
->1.0ms------------45度； 5.0%
->1.5ms------------90度； 7.5%
->2.0ms-----------135度； 10.0%
->2.5ms-----------180度； 12.5%
+```cpp
+namespace mod {
 
-根据`<font color=black size=3>Tout = (PSC+1)* (ARR+1)/Tclk</font>`公式
-则我们需要产生50Hz的PWM波，则预分频的系数为 Prescaler = 168-1，自动重装载值 Counter Period = 20000-1，此时定时器产生的频率为 168Mhz/168/20000 = 50Hz。  当然这个值也可以自己设置，只要满足产生的频率为50Hz即可.
-`__HAL_TIM_SET_COMPARE(htim, Channel, compare_value);`
-这是设置占空比的函数
-eg：当初始占空比为1200/20000则为6%，根据20*6%=1.2ms （1.2-0.5）/(2.5-0.5)*180=63° 故舵机会转动63° 
-为了方便通过上述eg我们将所需要的角度与PWM计数值对应关系封装成函数。需要在初始化的時候输入我们所需要的角度和相关定时器参数即可。这样我们就可以设置SG90为参数范围内(0~180°)任意度数。
+class ServoMotor {
+public:
+    static constexpr std::size_t kMaxCount = 7;
 
----
+    enum class ServoType : uint8_t {
+        None = 0,
+        Bus  = 1,
+        Pwm  = 2,
+    };
+
+    struct Config {
+        bsp::PwmChannel::Config pwm_init_config{};
+        ServoType servo_type             = ServoType::None;
+        UART_HandleTypeDef *usart_handle = nullptr;
+        uint8_t servo_id                 = 0;
+    };
+
+    bool init(const Config &config);
+    static ServoMotor *registerInstance(const Config &config);
+
+    void setAngle(float angle); // Bus 类型发串口位置帧，Pwm 类型设占空比
+    void requestAngleRead();    // 发送总线舵机位置读取指令（仅 Bus 类型）
+    void unload();              // 发送总线舵机卸力指令（仅 Bus 类型）
+
+    [[nodiscard]] uint8_t servoId() const noexcept;
+    [[nodiscard]] float angle() const noexcept;
+    [[nodiscard]] uint16_t recvAngle() const noexcept;
+    [[nodiscard]] ServoType type() const noexcept;
+    [[nodiscard]] bool isInitialized() const noexcept;
+};
+
+} // namespace mod
+```
+
+## 使用范例（C++20）
+
+```cpp
+#include "servo_motor.hpp"
+#include "tim.h"
+
+// 1. PWM 舵机示例（例如 50 Hz 弹舱舵机）
+mod::ServoMotor::Config pwm_cfg{
+    .pwm_init_config = {
+        .htim      = &htim1,
+        .channel   = TIM_CHANNEL_1,
+        .period    = 0.02f, // 20 ms (50 Hz)
+        .dutyratio = 0.075f,
+    },
+    .servo_type = mod::ServoMotor::ServoType::Pwm,
+};
+mod::ServoMotor *lid_servo = mod::ServoMotor::registerInstance(pwm_cfg);
+lid_servo->setAngle(0.05f); // 设置目标占空比
+
+// 2. 总线舵机示例
+mod::ServoMotor::Config bus_cfg{
+    .servo_type   = mod::ServoMotor::ServoType::Bus,
+    .usart_handle = &huart1,
+    .servo_id     = 1,
+};
+mod::ServoMotor *bus_servo = mod::ServoMotor::registerInstance(bus_cfg);
+bus_servo->setAngle(500.0f);
+bus_servo->requestAngleRead();
+```
+
+## PWM 舵机基础知识（以 SG90 为例）
+
+SG90 舵机工作在 **50 Hz（周期 20 ms）** 的 PWM 信号下，高电平脉宽范围 `0.5 ms ~ 2.5 ms` 线性对应 `0° ~ 180°`：
+
+| 高电平脉宽 | 对应角度 | 占空比 |
+|---|---|---|
+| `0.5 ms` | `0°` | `2.5%` |
+| `1.0 ms` | `45°` | `5.0%` |
+| `1.5 ms` | `90°` | `7.5%` |
+| `2.0 ms` | `135°` | `10.0%` |
+| `2.5 ms` | `180°` | `12.5%` |
+
+根据定时器周期公式：
+
+$$T_{\text{out}} = \frac{(\text{PSC} + 1) \times (\text{ARR} + 1)}{T_{\text{clk}}}$$
+
+当定时器时钟为 `168 MHz` 时，设置 `Prescaler = 168 - 1`、`Counter Period = 20000 - 1` 即可得到 `50 Hz` PWM；例如比较值 `1200 / 20000` 对应占空比 `6%`（脉宽 `1.2 ms`），约对应 `63°`。

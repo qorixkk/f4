@@ -1,6 +1,6 @@
 # `alg_lqr` — 定长全状态反馈 LQR 控制器
 
-本模块为纯 C11 实现（移植自 `MermaidFAR/H7_BSP`），无动态内存分配，提供面向嵌入式实时控制的多输入多输出（MIMO）全状态反馈线性二次调节器（LQR）执行核，支持运行时在线增益调度（如轮腿机器人随腿长插值更新 $\mathbf{K}$）、逐通道不对称饱和限幅及 `NaN`/`Inf` 故障安全回零。
+本模块为纯 C++20 实现（头文件 `alg_lqr.hpp`、实现文件 `alg_lqr.cpp`，命名空间 `alg`），提供 `alg::Lqr` 类。无动态内存分配，提供面向嵌入式实时控制的多输入多输出（MIMO）全状态反馈线性二次调节器（LQR）执行核，支持运行时在线增益调度（如轮腿机器人随腿长插值更新 $\mathbf{K}$）、逐通道不对称饱和限幅及 `NaN`/`Inf` 故障安全回零。
 
 ---
 
@@ -30,74 +30,64 @@ $$u_i = \operatorname{clip}\!\left(\sum_{j=0}^{n-1} K_{ij}\bigl(x_{\text{ref}, j
 
 ---
 
-## 2. 结构体、宏与参数表
+## 2. 类接口与容量常量（`alg::Lqr`）
 
-### 2.1 编译期容量上限宏
+### 2.1 编译期容量上限
 
-| 宏定义 | 默认值 | 含义 |
+| 常量 / 宏 | 默认值 | 含义 |
 | :--- | :--- | :--- |
-| `ALG_LQR_MAX_STATE_DIM` | `8` | 静态分配支持的最大状态维度 $n$，可通过编译选项 `-D` 覆盖 |
-| `ALG_LQR_MAX_CTRL_DIM` | `4` | 静态分配支持的最大控制维度 $m$，可通过编译选项 `-D` 覆盖 |
+| `Lqr::kMaxStateDim`（可通过 `-DALG_LQR_MAX_STATE_DIM=...` 覆盖） | `8` | 静态分配支持的最大状态维度 $n$ |
+| `Lqr::kMaxCtrlDim`（可通过 `-DALG_LQR_MAX_CTRL_DIM=...` 覆盖） | `4` | 静态分配支持的最大控制维度 $m$ |
 
-### 2.2 `ALG_LQR_t` 字段说明
+### 2.2 成员函数一览
 
-| 字段 | 类型 | 含义 |
+| 成员函数 | 签名 | 说明 |
 | :--- | :--- | :--- |
-| `state_dim` | `int` | 实际状态维度 $n \in [1, \text{ALG\_LQR\_MAX\_STATE\_DIM}]$ |
-| `control_dim` | `int` | 实际控制维度 $m \in [1, \text{ALG\_LQR\_MAX\_CTRL\_DIM}]$ |
-| `initialized` | `bool` | 初始化完成标志 |
-| `k[]` | `float[]` | 行优先存储的增益矩阵 $\mathbf{K} \in \mathbb{R}^{m \times n}$，元素 $K_{ij}$ 位于 `k[i * state_dim + j]` |
-| `x_ref[]` | `float[]` | 目标参考状态向量 $\mathbf{x}_{\text{ref}}$ |
-| `x_now[]` | `float[]` | 当前实际状态向量 $\mathbf{x}_{\text{now}}$ |
-| `u_min[], u_max[]` | `float[]` | 各控制通道输出下限与上限（须满足 $u_{\min, i} \le u_{\max, i}$） |
-| `out[]` | `float[]` | 最近一次计算得到的限幅控制量 $\mathbf{u}$ |
+| 构造 | `Lqr() = default;` / `Lqr(int state_dim, int control_dim, const float *gain_k, const float *u_min, const float *u_max)` | 默认构造或参数构造 |
+| 初始化 | `bool init(int state_dim, int control_dim, const float *gain_k, const float *u_min, const float *u_max)` | 校验维度、`gain_k`（行优先 $m \times n$）及 `u_min <= u_max` |
+| 在线改增益 | `bool setGain(const float *gain_k)` | 运行时在线更新增益矩阵 $\mathbf{K}$（不清空 `x_ref`/`x_now`），适合增益调度 |
+| 设置状态 | `void setRef(const float *x_ref)` / `void setNow(const float *x_now)` | 写入期望参考状态与当前实际状态（长度不少于 `stateDim()`） |
+| 反馈计算 | `bool calculate()` | 执行一次矩阵乘加与限幅；异常时全部输出安全置为限幅后的 `0` 并返回 `false` |
+| 只读查询 | `stateDim()`, `controlDim()`, `isInitialized()`, `const float *out() const`, `float out(int idx) const`, `outArray()`, `xRef()`, `xNow()` | 查询维度、状态与限幅后控制输出 |
 
 ---
 
-## 3. API 用法与完整 C 代码示例
+## 3. C++20 使用示例
 
-### 3.1 接口一览
-
-- `bool ALG_LQR_Init(ALG_LQR_t *lqr, int state_dim, int control_dim, const float *gain_k, const float *u_min, const float *u_max)`：校验参数并初始化控制器。
-- `bool ALG_LQR_SetGain(ALG_LQR_t *lqr, const float *gain_k)`：在线更新增益矩阵 $\mathbf{K}$（不清空 `x_ref`/`x_now`），适合增益调度。
-- `void ALG_LQR_SetRef(ALG_LQR_t *lqr, const float *x_ref)`：写入参考状态。
-- `void ALG_LQR_SetNow(ALG_LQR_t *lqr, const float *x_now)`：写入当前状态。
-- `bool ALG_LQR_Calculate(ALG_LQR_t *lqr)`：执行一次矩阵乘加与限幅，结果存入 `lqr->out`；异常时全部输出安全回零并返回 `false`。
-
-### 3.2 完整示例：平衡车 4 状态 1 输入 LQR 控制（1 kHz）
+### 平衡车 4 状态 1 输入 LQR 控制（1 kHz）
 
 状态向量 $\mathbf{x} = [s,\; \dot{s},\; \theta,\; \dot{\theta}]^T$（位移、速度、倾角、角速度），控制输入 $u = \tau$（轮毂力矩）：
 
-```c
-#include "alg_lqr.h"
+```cpp
+#include "alg_lqr.hpp"
 
-static ALG_LQR_t balance_lqr;
+static alg::Lqr balance_lqr;
 
-bool Balance_LQR_Init(void)
+bool balanceLqrInit()
 {
-    /* MATLAB dlqr(Ad, Bd, Q, R) 离线求得的 1x4 行优先增益矩阵 */
-    const float k_mat[1 * 4] = { -1.2f, -3.5f, -28.0f, -4.8f };
-    const float u_min[1]     = { -12.0f }; /* 力矩下限 (N·m) */
-    const float u_max[1]     = {  12.0f }; /* 力矩上限 (N·m) */
+    // MATLAB dlqr(Ad, Bd, Q, R) 离线求得的 1x4 行优先增益矩阵
+    constexpr float kGainMat[1 * 4] = { -1.2f, -3.5f, -28.0f, -4.8f };
+    constexpr float kUMin[1]        = { -12.0f }; // 力矩下限 (N·m)
+    constexpr float kUMax[1]        = {  12.0f }; // 力矩上限 (N·m)
 
-    return ALG_LQR_Init(&balance_lqr, 4, 1, k_mat, u_min, u_max);
+    return balance_lqr.init(4, 1, kGainMat, kUMin, kUMax);
 }
 
-float Balance_LQR_Step_1ms(float target_pos, float target_vel,
-                           float pos, float vel, float pitch, float pitch_rate)
+float balanceLqrStep1ms(float target_pos, float target_vel,
+                        float pos, float vel, float pitch, float pitch_rate)
 {
     const float x_ref[4] = { target_pos, target_vel, 0.0f, 0.0f };
     const float x_now[4] = { pos, vel, pitch, pitch_rate };
 
-    ALG_LQR_SetRef(&balance_lqr, x_ref);
-    ALG_LQR_SetNow(&balance_lqr, x_now);
+    balance_lqr.setRef(x_ref);
+    balance_lqr.setNow(x_now);
 
-    if (!ALG_LQR_Calculate(&balance_lqr))
+    if (!balance_lqr.calculate())
     {
-        /* 出现 NaN/Inf 时内部已将 out 安全置 0 */
+        // 出现 NaN/Inf 时内部已将 out 安全置 0
         return 0.0f;
     }
-    return balance_lqr.out[0];
+    return balance_lqr.out(0);
 }
 ```
 
@@ -115,11 +105,11 @@ float Balance_LQR_Step_1ms(float target_pos, float target_vel,
    - 响应慢、静差大 $\rightarrow$ 增大对应位置/角度项的 $Q_{ii}$ 或减小 $R$；
    - 超调或高频振荡 $\rightarrow$ 增大对应速度/角速度项的 $Q_{ii}$ 或增大 $R$；
    - 执行器频繁饱和 $\rightarrow$ 增大对应通道的 $R_{jj}$。
-4. **工况变化大时采用多项式拟合 + `ALG_LQR_SetGain`**：例如轮腿机器人可离线计算多个腿长 $L_0$ 下的 $\mathbf{K}(L_0)$，用二次多项式拟合每个元素 $K_{ij}(L_0)$，每周期在线更新。
+4. **工况变化大时采用多项式拟合 + `setGain()`**：例如轮腿机器人可离线计算多个腿长 $L_0$ 下的 $\mathbf{K}(L_0)$，用二次多项式拟合每个元素 $K_{ij}(L_0)$，每周期在线更新。
 
 ### 常见坑点
 
-- **角度状态未做最短路径归一化**：当 $\mathbf{x}$ 中包含偏航角 $\psi \in (-\pi, \pi]$ 时，直接相减 `x_ref - x_now` 会在 $\pm\pi$ 处产生 $2\pi$ 跳变！调用 `SetRef`/`SetNow` 前应把误差归一化（例如令 `x_ref[yaw] = x_now[yaw] + wrap_pi(yaw_ref - yaw_now)`）。
+- **角度状态未做最短路径归一化**：当 $\mathbf{x}$ 中包含偏航角 $\psi \in (-\pi, \pi]$ 时，直接相减 `x_ref - x_now` 会在 $\pm\pi$ 处产生 $2\pi$ 跳变！调用 `setRef`/`setNow` 前应把误差归一化（例如令 `x_ref[yaw] = x_now[yaw] + wrap_pi(yaw_ref - yaw_now)`）。
 - **状态/控制单位与建模单位不一致**：MATLAB 建模通常用 SI 单位（`m`, `rad`, `rad/s`, `N·m`），若传感器喂入 `deg` 或 `rpm` 而未换算，增益会差出几十倍导致瞬间发散。
 - **速度项噪声未滤波**：LQR 的速度/角速度状态反馈本质上等价于微分项，若直接喂入未经滤波的编码器差分速度，电机容易高频啸叫。
 - **LQR 本身不含积分项**：面对恒定外扰（如斜坡重力、重心偏置）会产生稳态静差；工程上可附加增广积分状态 $\int e\,dt$，或叠加前馈补偿 $\mathbf{u} = \mathbf{u}_{\text{LQR}} + \mathbf{u}_{\text{ff}}$。

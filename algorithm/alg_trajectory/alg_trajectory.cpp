@@ -10,6 +10,9 @@
 
 namespace alg {
 
+/**
+ * @brief 恒定加加速度（jerk）下的精确三阶运动学解析积分
+ */
 Trajectory::State Trajectory::integrate(const State &state, double jerk, double time)
 {
     State out{};
@@ -28,10 +31,12 @@ Trajectory::State Trajectory::integrate(const State &state, double jerk, double 
 void Trajectory::buildVelocity(double velocity, double acceleration, double target,
                                Segment *segments) const
 {
+    /* 比较目标速度增量与仅将当前加速度归零产生的自然速度增量，确定加速方向 */
     const double delta = target - velocity;
     const double natural_delta = acceleration * std::fabs(acceleration) / (2.0 * jerk_max_);
     const double direction = (delta >= natural_delta) ? 1.0 : -1.0;
     const double oriented_acc = direction * acceleration;
+    /* 三角形加速度剖面峰值；若超过 acceleration_max_ 则截断为梯形并插入恒加速度保持段 */
     const double peak_squared = direction * jerk_max_ * delta + acceleration * acceleration / 2.0;
     double peak = std::sqrt(std::fmax(0.0, peak_squared));
     double hold_time = 0.0;
@@ -51,6 +56,9 @@ void Trajectory::buildVelocity(double velocity, double acceleration, double targ
     segments[2].jerk = -direction * jerk_max_;
 }
 
+/**
+ * @brief 构造 7 段位置 S 曲线（加速 3 段 + 匀速巡航 1 段 + 减速至零 3 段）并返回总位移
+ */
 double Trajectory::buildPosition(double middle_velocity, double cruise_time, Profile &profile) const
 {
     buildVelocity(state_.velocity, state_.acceleration, middle_velocity, profile.segment.data());
@@ -73,6 +81,9 @@ double Trajectory::buildPosition(double middle_velocity, double cruise_time, Pro
     return state.position;
 }
 
+/**
+ * @brief 全面校验候选轨迹剖面的时长、加加速度、段内速度极值、加速度边界及终态精度
+ */
 bool Trajectory::checkProfile(const Profile &profile, double distance) const
 {
     State state{0.0, state_.velocity, state_.acceleration};
@@ -95,6 +106,7 @@ bool Trajectory::checkProfile(const Profile &profile, double distance) const
         {
             return false;
         }
+        /* 检查恒 jerk 段内部是否出现加速度过零点（速度极值点）并验证未超速 */
         if (jerk != 0.0)
         {
             const double extremum_time = -state.acceleration / jerk;
@@ -121,6 +133,9 @@ bool Trajectory::checkProfile(const Profile &profile, double distance) const
             std::fabs(state.acceleration) <= acc_tol);
 }
 
+/**
+ * @brief 规划位置目标 7 段 S 曲线：先判正负满速巡航，否则在 [0, ±v_max] 内二分求解峰值速度
+ */
 bool Trajectory::planPosition(Profile &profile) const
 {
     const double distance = target_ - state_.position;
@@ -189,6 +204,9 @@ bool Trajectory::planPosition(Profile &profile) const
     return checkProfile(profile, distance);
 }
 
+/**
+ * @brief 规划速度目标 3 段 S 曲线：平滑过渡到目标速度并使末端加速度归零
+ */
 bool Trajectory::planVelocity(Profile &profile) const
 {
     buildVelocity(state_.velocity, state_.acceleration, target_, profile.segment.data());
@@ -204,6 +222,9 @@ bool Trajectory::planVelocity(Profile &profile) const
     return checkProfile(profile, state.position);
 }
 
+/**
+ * @brief 沿当前已规划轨迹向前推进一个控制周期 d_t_（支持跨多段无缝衔接与末端匀速保持）
+ */
 void Trajectory::advance()
 {
     double remaining = d_t_;
@@ -236,11 +257,21 @@ void Trajectory::advance()
     state_.position += state_.velocity * remaining;
 }
 
+/**
+ * @brief 构造单轴三阶 S 曲线轨迹生成器并初始化运动学约束
+ * @param velocity_max     最大速度幅值（> 0）
+ * @param acceleration_max 最大加速度幅值（> 0）
+ * @param jerk_max         最大加加速度幅值（> 0）
+ * @param d_t              离散更新周期（s，> 0）
+ */
 Trajectory::Trajectory(float velocity_max, float acceleration_max, float jerk_max, float d_t)
 {
     (void)init(velocity_max, acceleration_max, jerk_max, d_t);
 }
 
+/**
+ * @brief 初始化轨迹生成器约束参数并复位至静止零点
+ */
 bool Trajectory::init(float velocity_max, float acceleration_max, float jerk_max, float d_t)
 {
     if (isInvalidFloat(velocity_max) || velocity_max <= 0.0f ||
@@ -268,6 +299,9 @@ bool Trajectory::init(float velocity_max, float acceleration_max, float jerk_max
     return reset(0.0f, 0.0f, 0.0f);
 }
 
+/**
+ * @brief 复位当前位置、速度、加速度状态，并验证即使立即刹停也不会因初加速度导致速度越界
+ */
 bool Trajectory::reset(float position, float velocity, float acceleration)
 {
     if (status_ == Status::Uninitialized ||
@@ -322,6 +356,9 @@ bool Trajectory::reset(float position, float velocity, float acceleration)
     return true;
 }
 
+/**
+ * @brief 设定新的位置目标（目标变化时标记重规划，在下次 calculate() 时生效）
+ */
 bool Trajectory::setTargetPosition(float position)
 {
     if (status_ == Status::Uninitialized || isInvalidFloat(position))
@@ -341,6 +378,9 @@ bool Trajectory::setTargetPosition(float position)
     return true;
 }
 
+/**
+ * @brief 设定新的速度目标（需满足 |velocity| <= velocity_max_）
+ */
 bool Trajectory::setTargetVelocity(float velocity)
 {
     if (status_ == Status::Uninitialized ||
@@ -362,6 +402,9 @@ bool Trajectory::setTargetVelocity(float velocity)
     return true;
 }
 
+/**
+ * @brief 执行一拍在线轨迹重规划（如有新目标）与时间推进，返回当前运行状态
+ */
 Trajectory::Status Trajectory::calculate()
 {
     if (status_ == Status::Uninitialized)

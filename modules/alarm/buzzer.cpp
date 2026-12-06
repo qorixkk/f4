@@ -1,3 +1,7 @@
+/**
+ * @file buzzer.cpp
+ * @brief 蜂鸣器报警模块实现，基于 PWM 输出多优先级音调提示
+ */
 #include "buzzer.hpp"
 
 namespace mod {
@@ -5,6 +9,9 @@ namespace mod {
 bsp::PwmChannel Buzzer::s_pwm_{};
 std::array<Buzzer::Alarm, Buzzer::kMaxDeviceCount> Buzzer::s_alarms_{};
 
+/**
+ * @brief 初始化蜂鸣器底层 PWM 通道（TIM4_CH3），默认静音
+ */
 void Buzzer::init()
 {
     bsp::PwmChannel::Config cfg{};
@@ -15,8 +22,12 @@ void Buzzer::init()
     s_pwm_.init(cfg);
 }
 
+/**
+ * @brief 按报警优先级槽位注册一个蜂鸣器报警实例
+ */
 Buzzer::Alarm *Buzzer::registerAlarm(const AlarmConfig &config)
 {
+    // 以 alarm_level 作为静态数组索引，数值越小优先级越高
     const auto idx = static_cast<std::size_t>(config.alarm_level);
     if (idx >= kMaxDeviceCount)
     {
@@ -31,9 +42,13 @@ Buzzer::Alarm *Buzzer::registerAlarm(const AlarmConfig &config)
     return &alarm;
 }
 
+/**
+ * @brief 蜂鸣器周期调度任务，按优先级输出最高级开启报警的音高与响度
+ */
 void Buzzer::task()
 {
     bool any_on = false;
+    // 从高优先级到低优先级扫描，命中首个处于 On 状态的报警后立即输出并跳出
     for (std::size_t i = 0; i < kMaxDeviceCount; ++i)
     {
         const Alarm &buzz = s_alarms_[i];
@@ -44,6 +59,7 @@ void Buzzer::task()
         if (buzz.alarm_state_ == AlarmState::On)
         {
             any_on = true;
+            // 占空比控制响度，PWM 周期（1/频率）控制音阶频率
             s_pwm_.setDutyRatio(buzz.loudness_);
             switch (buzz.octave_)
             {
@@ -59,6 +75,7 @@ void Buzzer::task()
             break;
         }
     }
+    // 若无任何报警处于开启状态，将占空比置零以关闭蜂鸣器发声
     if (!any_on)
     {
         s_pwm_.setDutyRatio(0.0f);

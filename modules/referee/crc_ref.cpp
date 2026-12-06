@@ -1,3 +1,7 @@
+/**
+ * @file crc_ref.cpp
+ * @brief RoboMaster 裁判系统协议专用 CRC8 与 CRC16 查表校验/追加实现
+ */
 #include "crc_ref.hpp"
 
 #include <array>
@@ -6,6 +10,7 @@ namespace mod {
 
 namespace {
 
+/// 裁判系统帧头 CRC8 查找表（多项式 0x31，初值 0xFF）
 constexpr std::array<uint8_t, 256> kCrc8Table = {
     0x00, 0x5e, 0xbc, 0xe2, 0x61, 0x3f, 0xdd, 0x83, 0xc2, 0x9c, 0x7e, 0x20, 0xa3, 0xfd, 0x1f, 0x41,
     0x9d, 0xc3, 0x21, 0x7f, 0xfc, 0xa2, 0x40, 0x1e, 0x5f, 0x01, 0xe3, 0xbd, 0x3e, 0x60, 0x82, 0xdc,
@@ -25,6 +30,7 @@ constexpr std::array<uint8_t, 256> kCrc8Table = {
     0x74, 0x2a, 0xc8, 0x96, 0x15, 0x4b, 0xa9, 0xf7, 0xb6, 0xe8, 0x0a, 0x54, 0xd7, 0x89, 0x6b, 0x35,
 };
 
+/// 裁判系统整帧 CRC16 查找表（CRC-16/CCITT 反转多项式，初值 0xFFFF）
 constexpr std::array<uint16_t, 256> kCrc16Table = {
     0x0000, 0x1189, 0x2312, 0x329b, 0x4624, 0x57ad, 0x6536, 0x74bf,
     0x8c48, 0x9dc1, 0xaf5a, 0xbed3, 0xca6c, 0xdbe5, 0xe97e, 0xf8f7,
@@ -62,6 +68,9 @@ constexpr std::array<uint16_t, 256> kCrc16Table = {
 
 } // namespace
 
+/**
+ * @brief 计算字节流的 CRC8 校验值
+ */
 uint8_t RefereeCrc::getCrc8(const uint8_t *message, uint16_t length, uint8_t crc8) noexcept {
     if (message == nullptr) {
         return crc8;
@@ -73,6 +82,9 @@ uint8_t RefereeCrc::getCrc8(const uint8_t *message, uint16_t length, uint8_t crc
     return crc8;
 }
 
+/**
+ * @brief 校验帧末尾 1 字节 CRC8 是否与前 length-1 字节匹配
+ */
 bool RefereeCrc::verifyCrc8(const uint8_t *message, uint16_t length) noexcept {
     if (message == nullptr || length <= 2) {
         return false;
@@ -81,6 +93,9 @@ bool RefereeCrc::verifyCrc8(const uint8_t *message, uint16_t length) noexcept {
     return expected == message[length - 1];
 }
 
+/**
+ * @brief 计算前 length-1 字节的 CRC8 并写入缓冲区最后一个字节
+ */
 void RefereeCrc::appendCrc8(uint8_t *message, uint16_t length) noexcept {
     if (message == nullptr || length <= 2) {
         return;
@@ -88,6 +103,9 @@ void RefereeCrc::appendCrc8(uint8_t *message, uint16_t length) noexcept {
     message[length - 1] = getCrc8(message, static_cast<uint16_t>(length - 1), kCrc8Init);
 }
 
+/**
+ * @brief 计算字节流的 CRC16 校验值
+ */
 uint16_t RefereeCrc::getCrc16(const uint8_t *message, uint32_t length, uint16_t crc16) noexcept {
     if (message == nullptr) {
         return 0xFFFF;
@@ -99,6 +117,9 @@ uint16_t RefereeCrc::getCrc16(const uint8_t *message, uint32_t length, uint16_t 
     return crc16;
 }
 
+/**
+ * @brief 校验帧末尾 2 字节（小端）CRC16 是否与前 length-2 字节匹配
+ */
 bool RefereeCrc::verifyCrc16(const uint8_t *message, uint32_t length) noexcept {
     if (message == nullptr || length <= 2) {
         return false;
@@ -108,6 +129,9 @@ bool RefereeCrc::verifyCrc16(const uint8_t *message, uint32_t length) noexcept {
            ((expected >> 8) & 0xFFu) == message[length - 1];
 }
 
+/**
+ * @brief 计算前 length-2 字节的 CRC16 并按小端序写入缓冲区末尾 2 字节
+ */
 void RefereeCrc::appendCrc16(uint8_t *message, uint32_t length) noexcept {
     if (message == nullptr || length <= 2) {
         return;

@@ -1,7 +1,11 @@
 /**
  * @file chassis.cpp
  * @author NeoZeng
- * @brief 底盘应用实现
+ * @brief 底盘应用实现（麦克纳姆轮运动学解算、云台坐标系旋转映射与功率控制）
+ *
+ * 负责初始化四个带功率限制的 M3508 底盘电机、裁判系统 UI 与超级电容模块；
+ * 周期任务中完成控制指令接收、工作模式状态机（零力/不跟随/跟随云台/小陀螺）、
+ * 云台系到底盘系二维旋转变换以及麦克纳姆轮逆运动学速度分配。
  */
 
 #include "chassis.hpp"
@@ -14,12 +18,18 @@
 
 namespace app {
 
+/**
+ * @brief 获取底盘应用全局单例引用
+ */
 Chassis &Chassis::instance() noexcept
 {
     static Chassis inst;
     return inst;
 }
 
+/**
+ * @brief 初始化底盘四轮功率电机、裁判系统/UI、缓冲能量 PID、超级电容与通信通道
+ */
 void Chassis::init()
 {
     // 四个轮子的参数一样，改 tx_id 和反转标志位即可
@@ -100,14 +110,21 @@ void Chassis::init()
 #endif
 }
 
+/**
+ * @brief 麦克纳姆轮逆运动学解算：由底盘坐标系期望速度 (vx, vy, wz) 计算四轮目标转速
+ */
 void Chassis::mecanumCalculate() noexcept
 {
+    // 按 O/X 型麦轮布局将平移分量 (chassis_vx_, chassis_vy_) 与旋转分量 (wz * 轮心距系数) 合成至四轮
     vt_lf_ = -chassis_vx_ - chassis_vy_ - chassis_cmd_recv_.wz * kLfCenter;
     vt_rf_ = -chassis_vx_ + chassis_vy_ - chassis_cmd_recv_.wz * kRfCenter;
     vt_lb_ = chassis_vx_ - chassis_vy_ - chassis_cmd_recv_.wz * kLbCenter;
     vt_rb_ = chassis_vx_ + chassis_vy_ - chassis_cmd_recv_.wz * kRbCenter;
 }
 
+/**
+ * @brief 应用功率/输出限幅并将四轮期望转速下发至功率控制电机
+ */
 void Chassis::limitChassisOutput() noexcept
 {
     // 功率限制待添加
@@ -121,12 +138,18 @@ void Chassis::limitChassisOutput() noexcept
     motor_rb_.setRef(vt_rb_);
 }
 
+/**
+ * @brief 根据四轮电机反馈速度与 IMU 数据估计底盘真实运动状态（预留扩展）
+ */
 void Chassis::estimateSpeed() noexcept
 {
     // 根据电机速度和陀螺仪的角速度进行解算，还可以利用加速度计判断是否打滑（如果有）
     // chassis_feedback_data_.vx vy wz = ...
 }
 
+/**
+ * @brief 底盘周期控制任务：接收指令、同步功率上限、执行模式状态机与运动学解算并发布反馈
+ */
 void Chassis::task()
 {
     // 后续增加没收到消息的处理（双板的情况）
