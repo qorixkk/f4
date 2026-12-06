@@ -1,14 +1,11 @@
 /**
  ******************************************************************************
- * @file	bsp_dwt.h
+ * @file    bsp_dwt.h
  * @author  Wang Hongxi
  * @author  modified by NeoZng
  * @version V1.2.0
  * @date    2022/3/8
- * @brief
- ******************************************************************************
- * @attention
- *
+ * @brief   DWT high-resolution timer and delay module (C & C++20 compatible)
  ******************************************************************************
  */
 #ifndef _BSP_DWT_H
@@ -103,7 +100,39 @@ void DWT_Delay(float Delay);
 void DWT_SysTimeUpdate(void);
 
 #ifdef __cplusplus
-}
+} // extern "C"
+
+namespace bsp {
+
+class Dwt {
+public:
+    using Time = DWT_Time_t;
+
+    Dwt() = delete;
+
+    static void init(uint32_t cpu_freq_mhz) noexcept;
+    static float getDeltaT(uint32_t *cnt_last) noexcept;
+    static double getDeltaT64(uint32_t *cnt_last) noexcept;
+    static float getTimelineS() noexcept;
+    static float getTimelineMs() noexcept;
+    static uint64_t getTimelineUs() noexcept;
+    static void delay(float delay_s) noexcept;
+    static void sysTimeUpdate() noexcept;
+    static Time getSysTime() noexcept { return sys_time_; }
+
+private:
+    static void cntUpdate() noexcept;
+
+    static Time sys_time_;
+    static uint32_t cpu_freq_hz_;
+    static uint32_t cpu_freq_hz_ms_;
+    static uint32_t cpu_freq_hz_us_;
+    static uint32_t cyccnt_round_count_;
+    static uint32_t cyccnt_last_;
+    static uint64_t cyccnt64_;
+};
+
+} // namespace bsp
 #endif
 
-#endif /* BSP_DWT_H_ */
+#endif /* _BSP_DWT_H */
