@@ -88,4 +88,58 @@ float ALG_PID_Calculate(ALG_PID_t *pid, float target, float now);
 }
 #endif
 
+#ifdef __cplusplus
+
+namespace alg {
+
+/**
+ * @brief 带一阶 IIR 微分滤波的增强版 PID 控制器（C++ 接口）
+ * @note  过渡期内部复用 ALG_PID_t，与 C 接口共享同一套核心算法且零额外内存开销。
+ */
+class Pid {
+public:
+    using DFirst = ALG_PID_D_First_e;
+
+    struct Config {
+        float k_p = 0.0f;
+        float k_i = 0.0f;
+        float k_d = 0.0f;
+        float k_f = 0.0f;
+        float i_out_max = 0.0f;
+        float out_max = 0.0f;
+        float d_t = 0.001f;
+        float dead_zone = 0.0f;
+        float i_variable_speed_a = 0.0f;
+        float i_variable_speed_b = 0.0f;
+        float i_separate_threshold = 0.0f;
+        DFirst d_first = ALG_PID_D_FIRST_DISABLE;
+        float d_filter_cutoff = 0.0f;
+    };
+
+    Pid() = default;
+    explicit Pid(const Config &cfg) { init(cfg); }
+
+    /** @brief 初始化或在线更新参数（保留积分与历史状态） */
+    void init(const Config &cfg);
+
+    /** @brief 清空内部历史状态（不改变配置参数） */
+    void reset();
+
+    /** @brief 执行一次定周期 PID 计算并返回限幅后的输出 */
+    float calculate(float target, float now);
+
+    float out() const { return state_.out; }
+    float target() const { return state_.target; }
+    float now() const { return state_.now; }
+    float integralError() const { return state_.integral_error; }
+
+private:
+    ALG_PID_t state_{};
+};
+
+} // namespace alg
+
+#endif /* __cplusplus */
+
 #endif /* ALG_PID_H */
+

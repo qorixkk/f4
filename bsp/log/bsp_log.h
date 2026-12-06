@@ -5,13 +5,17 @@
 #include "SEGGER_RTT_Conf.h"
 #include <stdio.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define BUFFER_INDEX 0
 
 /**
  * @brief 日志系统初始化
  *
  */
-void BSPLogInit();
+void BSPLogInit(void);
 
 /**
  * @brief 日志功能原型,供下面的LOGI,LOGW,LOGE等使用
@@ -68,5 +72,9 @@ int PrintLog(const char *fmt, ...);
  * @param va 待转换的float
  */
 void Float2Str(char *str, float va);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

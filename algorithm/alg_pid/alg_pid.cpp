@@ -1,5 +1,5 @@
 /**
- * @file alg_pid.c
+ * @file alg_pid.cpp
  * @brief 带一阶 IIR 微分滤波的增强版 PID 算法
  *
  * 整体计算顺序：
@@ -14,6 +14,8 @@
 
 #include "alg_pid.h"
 
+#include <cmath>
+
 /**
  * @brief 初始化或在线更新 PID 参数
  * @note  本函数只更新配置参数，不清空已有的积分与历史状态，便于运行时在线调参；
@@ -22,7 +24,7 @@
 void ALG_PID_Init(ALG_PID_t *pid, const ALG_PID_Config_t *cfg)
 {
     /* 空指针保护 */
-    if (pid == NULL || cfg == NULL)
+    if (pid == nullptr || cfg == nullptr)
     {
         return;
     }
@@ -81,7 +83,7 @@ void ALG_PID_Init(ALG_PID_t *pid, const ALG_PID_Config_t *cfg)
  */
 void ALG_PID_Reset(ALG_PID_t *pid)
 {
-    if (pid == NULL)
+    if (pid == nullptr)
     {
         return;
     }
@@ -106,10 +108,10 @@ void ALG_PID_Reset(ALG_PID_t *pid)
 float ALG_PID_Calculate(ALG_PID_t *pid, float target, float now)
 {
     /* 1. 入口安全检查：任一输入为 NaN/Inf 或 d_t 未正确初始化时，直接保持上一拍输出 */
-    if (pid == NULL || alg_is_invalid_float(target) || alg_is_invalid_float(now) ||
+    if (pid == nullptr || alg_is_invalid_float(target) || alg_is_invalid_float(now) ||
         alg_is_invalid_float(pid->d_t) || pid->d_t <= 0.0f)
     {
-        return (pid != NULL) ? pid->out : 0.0f;
+        return (pid != nullptr) ? pid->out : 0.0f;
     }
 
     pid->target = target;
@@ -191,7 +193,7 @@ float ALG_PID_Calculate(ALG_PID_t *pid, float target, float now)
     if (pid->k_i != 0.0f && !separate)
     {
         next_integral = pid->integral_error + speed_ratio * pid->d_t * error;
-        if (!isfinite(next_integral))
+        if (!std::isfinite(next_integral))
         {
             return pid->out;
         }
@@ -222,7 +224,7 @@ float ALG_PID_Calculate(ALG_PID_t *pid, float target, float now)
     {
         /* 先对变化率 (d_delta / d_t) 滤波，再乘 k_d：这样在线修改 k_d 不会混入旧滤波历史 */
         const float rate = d_delta / pid->d_t;
-        if (!isfinite(rate))
+        if (!std::isfinite(rate))
         {
             return pid->out;
         }
@@ -241,7 +243,7 @@ float ALG_PID_Calculate(ALG_PID_t *pid, float target, float now)
 
     /* 9. 四项求和与最终合法性检查 */
     float next_out = p_out + i_out + d_out + f_out;
-    if (!isfinite(error) || !isfinite(next_out))
+    if (!std::isfinite(error) || !std::isfinite(next_out))
     {
         return pid->out;
     }
@@ -266,3 +268,37 @@ float ALG_PID_Calculate(ALG_PID_t *pid, float target, float now)
 
     return pid->out;
 }
+
+namespace alg {
+
+void Pid::init(const Config &cfg)
+{
+    const ALG_PID_Config_t c_cfg = {
+        .k_p = cfg.k_p,
+        .k_i = cfg.k_i,
+        .k_d = cfg.k_d,
+        .k_f = cfg.k_f,
+        .i_out_max = cfg.i_out_max,
+        .out_max = cfg.out_max,
+        .d_t = cfg.d_t,
+        .dead_zone = cfg.dead_zone,
+        .i_variable_speed_a = cfg.i_variable_speed_a,
+        .i_variable_speed_b = cfg.i_variable_speed_b,
+        .i_separate_threshold = cfg.i_separate_threshold,
+        .d_first = cfg.d_first,
+        .d_filter_cutoff = cfg.d_filter_cutoff,
+    };
+    ALG_PID_Init(&state_, &c_cfg);
+}
+
+void Pid::reset()
+{
+    ALG_PID_Reset(&state_);
+}
+
+float Pid::calculate(float target, float now)
+{
+    return ALG_PID_Calculate(&state_, target, now);
+}
+
+} // namespace alg

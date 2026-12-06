@@ -6,17 +6,26 @@ set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
 # 指定工具链
 set(CMAKE_C_COMPILER_FORCED TRUE) # skip compiler test
 set(CMAKE_CXX_COMPILER_FORCED TRUE)
-set(CMAKE_C_COMPILER arm-none-eabi-gcc)
-set(CMAKE_ASM_COMPILER arm-none-eabi-gcc)
+if(NOT CMAKE_C_COMPILER)
+    set(CMAKE_C_COMPILER arm-none-eabi-gcc)
+endif()
+if(NOT CMAKE_CXX_COMPILER)
+    set(CMAKE_CXX_COMPILER arm-none-eabi-g++)
+endif()
+if(NOT CMAKE_ASM_COMPILER)
+    set(CMAKE_ASM_COMPILER arm-none-eabi-gcc)
+endif()
 set(CMAKE_OBJCOPY arm-none-eabi-objcopy)
 set(CMAKE_OBJDUMP arm-none-eabi-objdump)
 set(SIZE arm-none-eabi-size) 
 set(CMAKE_AR arm-none-eabi-ar)
 set(CMAKE_C_STANDARD 11)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON) 
 
 # 指定工程名称和语言类型
-project(basic_framework C ASM) 
+project(basic_framework C CXX ASM) 
 
 # 选择构建类型
 set(CMAKE_BUILD_TYPE Debug) # Debug Release RelWithDebInfo MinSizeRel
@@ -30,12 +39,19 @@ link_directories(${CMAKE_SOURCE_DIR}/Middlewares/ST/ARM/DSP/Lib)
 # Generic compiler settings for optimization and basic link lib
 add_compile_options(-pipe ${MCU_FLAGS} -Wall -fmessage-length=0 # basic options
                     -ffunction-sections -fdata-sections -fno-common # optimize options 
+                    $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>
+                    $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>
+                    $<$<COMPILE_LANGUAGE:CXX>:-fno-threadsafe-statics>
+                    $<$<COMPILE_LANGUAGE:CXX>:-fno-use-cxa-atexit>
                     )
 # Let the specs files link libc/libnosys after the project's syscall definitions.
-add_link_options(-pipe ${MCU_FLAGS} -T${LINKER_SCRIPT} -Wl,--no-warn-rwx-segments # close RWX warning
+add_link_options(-pipe ${MCU_FLAGS} -T${LINKER_SCRIPT}
                  -Wl,--gc-sections -flto -specs=nano.specs -specs=nosys.specs # optimize options
                  -Wl,-Map=${PROJECT_BINARY_DIR}/${PROJECT_NAME}.map -Wl,--cref -Wl,--print-memory-usage # map options
                  ) # if your executable is too large , try option '-s' to strip symbols
+if (CMAKE_C_COMPILER_VERSION VERSION_GREATER_EQUAL 12.0)
+    add_link_options(-Wl,--no-warn-rwx-segments) # close RWX warning on binutils >= 2.39
+endif()
 
 # add_compile_definitions() works for compile stage
 # while add_definitions() works for both compile and link stage
@@ -68,15 +84,19 @@ include_sub_directories_recursively(${CMAKE_SOURCE_DIR}/modules)
 include_sub_directories_recursively(${CMAKE_SOURCE_DIR}/application)
 include_sub_directories_recursively(${CMAKE_SOURCE_DIR}/Inc)
 
-# add source, only surfix .c
+# add source (.c and .cpp)
 file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS
     "Drivers/*.c"
     "Src/*.c"
     "Middlewares/*.c"
     "bsp/*.c"
+    "bsp/*.cpp"
     "algorithm/*.c"
+    "algorithm/*.cpp"
     "modules/*.c"
+    "modules/*.cpp"
     "application/*.c"
+    "application/*.cpp"
 )
 
 # 汇编文件路径

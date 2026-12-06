@@ -18,6 +18,10 @@
 #include "stdint.h"
 #include "bsp_log.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef struct
 {
     uint32_t s;
@@ -97,5 +101,9 @@ void DWT_Delay(float Delay);
  * @attention 如果长时间不调用timeline函数,则需要手动调用该函数更新时间轴,否则CYCCNT溢出后定时和时间轴不准确
  */
 void DWT_SysTimeUpdate(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* BSP_DWT_H_ */
