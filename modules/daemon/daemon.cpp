@@ -51,7 +51,7 @@ void Daemon::task()
         }
         if (dins->temp_count_ > 0)
         {
-            --dins->temp_count_;
+            dins->temp_count_ = static_cast<uint16_t>(dins->temp_count_ - 1);
         }
         else if (dins->callback_ != nullptr)
         {

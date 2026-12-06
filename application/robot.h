@@ -21,6 +21,16 @@ void RobotTask(void);
 
 #ifdef __cplusplus
 }
+
+namespace app {
+
+class Robot {
+public:
+    static void init();
+    static void task();
+};
+
+} // namespace app
 #endif
 
 #endif

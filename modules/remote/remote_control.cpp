@@ -194,13 +194,13 @@ void RemoteControl::onFsRx(bsp::UsartDevice *dev) noexcept {
 }
 
 void RemoteControl::onDbusLost() noexcept {
-    std::memset(rc_ctrl_.data(), 0, sizeof(rc_ctrl_));
+    rc_ctrl_ = {};
     usart_.serviceInit();
     bsp::log::warning("[rc] remote control lost");
 }
 
 void RemoteControl::onFsLost() noexcept {
-    std::memset(fs_rc_ctrl_.data(), 0, sizeof(fs_rc_ctrl_));
+    fs_rc_ctrl_ = {};
     usart_.serviceInit();
     bsp::log::warning("[rc] remote control lost");
 }
